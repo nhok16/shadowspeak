@@ -415,7 +415,7 @@ async def translate_endpoint(req: TranslateRequest) -> TranslateResponse:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
-@router.get("/media/{filename}")
+@router.api_route("/media/{filename}", methods=["GET", "HEAD"])
 async def serve_audio(filename: str) -> FileResponse:
     if "/" in filename or "\\" in filename or ".." in filename or not filename.endswith(".mp3"):
         raise HTTPException(status_code=400, detail="Tên tệp âm thanh không hợp lệ.")
