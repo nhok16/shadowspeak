@@ -123,3 +123,14 @@ def test_sentence_stress_content_vs_function_words() -> None:
     assert tokens[6].is_content_word is True   # morning.
     assert len(summary) >= 3
     assert any(item.word.lower() == "worked" for item in summary)
+
+
+def test_abbreviations_and_time_letter_ipa() -> None:
+    ipa_time, _, _ = analyze_word_phonetics("7:30am", "seven thirty A M")
+    assert "eɪ ɛm" in ipa_time
+
+    ipa_us, _, _ = analyze_word_phonetics("U.S.", "U S")
+    assert ipa_us == "/juː ɛs/"
+
+    ipa_uk, _, _ = analyze_word_phonetics("U.K.", "U K")
+    assert ipa_uk == "/juː keɪ/"

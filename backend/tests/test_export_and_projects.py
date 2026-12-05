@@ -77,3 +77,17 @@ def test_projects_sqlite_crud_roundtrip() -> None:
         # Confirm gone
         gone = client.get(f"/api/projects/{pid}")
         assert gone.status_code == 404
+
+
+def test_export_video_rejects_path_traversal_asset_ids() -> None:
+    with TestClient(app) as client:
+        for bad_id in ("../../etc/passwd", "../secret.png", "not-a-hex-id.png", "abc/def.jpg"):
+            resp = client.post(
+                "/api/export-video",
+                json={
+                    "text": "Hello world.",
+                    "bg_image_id": bad_id,
+                    "quality": "720p",
+                },
+            )
+            assert resp.status_code == 422, f"Expected 422 for bad asset id {bad_id!r}, got {resp.status_code}"

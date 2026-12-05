@@ -143,6 +143,17 @@ _NON_S_SUFFIX_WORDS = {
 _RE_ALPHA_WORD = re.compile(r"[A-Za-z']+")
 _RE_VOWEL_CLUSTER = re.compile(r"[aeiouy]+", re.IGNORECASE)
 
+# Spoken letter names for spelled-out abbreviations (e.g. "A M", "P M", "U S", "U K")
+_LETTER_NAME_ARPABET: dict[str, tuple[str, ...]] = {
+    "A": ("EY1",), "B": ("B", "IY1"), "C": ("S", "IY1"), "D": ("D", "IY1"),
+    "E": ("IY1",), "F": ("EH1", "F"), "G": ("JH", "IY1"), "H": ("EY1", "CH"),
+    "I": ("AY1",), "J": ("JH", "EY1"), "K": ("K", "EY1"), "L": ("EH1", "L"),
+    "M": ("EH1", "M"), "N": ("EH1", "N"), "O": ("OW1",), "P": ("P", "IY1"),
+    "Q": ("K", "Y", "UW1"), "R": ("AA1", "R"), "S": ("EH1", "S"), "T": ("T", "IY1"),
+    "U": ("Y", "UW1"), "V": ("V", "IY1"), "W": ("D", "AH1", "B", "AH0", "L", "Y", "UW0"),
+    "X": ("EH1", "K", "S"), "Y": ("W", "AY1"), "Z": ("Z", "IY1"),
+}
+
 _cmu_dict: dict[str, list[list[str]]] | None = None
 _g2p_instance: Any = None
 _g2p_failed = False
@@ -593,7 +604,10 @@ def analyze_word_phonetics(
     total_syl = 0
 
     for idx, tok in enumerate(norm_tokens):
-        phones = lookup_arpabet(tok)
+        if len(norm_tokens) > 1 and len(tok) == 1 and tok.isupper() and tok in _LETTER_NAME_ARPABET:
+            phones = _LETTER_NAME_ARPABET[tok]
+        else:
+            phones = lookup_arpabet(tok)
         if not phones:
             continue
         ipa_str, p_syl, t_syl = arpabet_to_ipa(phones)

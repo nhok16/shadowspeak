@@ -23,6 +23,7 @@ import type {
   ExportJobStatus,
   FinalConsonantMode,
   SynthesizeResponse,
+  VideoQuality,
   VideoTheme,
 } from '../types'
 
@@ -63,6 +64,7 @@ export function ExportVideoModal({
   onClose,
 }: ExportVideoModalProps) {
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('16:9')
+  const [quality, setQuality] = useState<VideoQuality>('720p')
   const [theme, setTheme] = useState<VideoTheme>('midnight')
   const [title, setTitle] = useState('ShadowSpeak · Luyện Nói Tiếng Anh')
   const [useCustomColor, setUseCustomColor] = useState(false)
@@ -135,6 +137,7 @@ export function ExportVideoModal({
         chunk_pause_ms: chunkPauseMs,
         custom_chunk_breaks: customChunkBreaks,
         aspect_ratio: aspectRatio,
+        quality,
         theme,
         bg_color: useCustomColor ? bgColor : null,
         bg_image_id: bgImageId,
@@ -218,8 +221,8 @@ export function ExportVideoModal({
               <div className="grid grid-cols-2 gap-2">
                 {(
                   [
-                    ['16:9', 'YouTube 16:9', '1920×1080'],
-                    ['9:16', 'Shorts 9:16', '1080×1920'],
+                    ['16:9', 'YouTube 16:9', quality === '720p' ? '1280×720' : '1920×1080'],
+                    ['9:16', 'Shorts 9:16', quality === '720p' ? '720×1280' : '1080×1920'],
                   ] as [AspectRatio, string, string][]
                 ).map(([val, lbl, res]) => (
                   <button
@@ -237,6 +240,31 @@ export function ExportVideoModal({
                     <div className="font-mono text-[11px] opacity-70">{res}</div>
                   </button>
                 ))}
+              </div>
+              <div className="mt-2 flex items-center gap-1.5">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">Độ phân giải:</span>
+                <div className="inline-flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
+                  {(
+                    [
+                      ['720p', '720p Nhanh (khuyên dùng)'],
+                      ['1080p', '1080p Full HD'],
+                    ] as [VideoQuality, string][]
+                  ).map(([q, label]) => (
+                    <button
+                      key={q}
+                      type="button"
+                      disabled={isExporting}
+                      onClick={() => setQuality(q)}
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                        quality === q
+                          ? 'bg-indigo-600 text-white'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 

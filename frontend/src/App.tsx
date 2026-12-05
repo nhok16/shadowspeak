@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertCircle, CheckCircle2, RefreshCw, X } from 'lucide-react'
+import { AlertCircle, CheckCircle2, CloudSun, RefreshCw, X } from 'lucide-react'
 import {
   ApiError,
   apiUrl,
@@ -22,11 +22,20 @@ import { Header } from './components/Header'
 import { InputPanel, SAMPLE_PASSAGE } from './components/InputPanel'
 import { PracticeToolbar } from './components/PracticeToolbar'
 import { ProjectsSidebar } from './components/ProjectsSidebar'
+import { ShadowRecorderPanel } from './components/ShadowRecorderPanel'
 import { ShortcutsModal } from './components/ShortcutsModal'
 import { SpeedControl } from './components/SpeedControl'
 import { TeleprompterView } from './components/TeleprompterView'
 import { useAudioSync } from './hooks/useAudioSync'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
+import {
+  deleteLocalProject,
+  getLocalProjectDetail,
+  listLocalProjects,
+  mergeRemoteAndLocalProjects,
+  renameLocalProject,
+  upsertLocalProject,
+} from './utils/projectStorage'
 import type {
   ChunkDisplayStyle,
   ChunkWaitMode,
@@ -114,6 +123,7 @@ export default function App() {
   const [isNormalizing, setIsNormalizing] = useState(false)
   const [isSynthesizing, setIsSynthesizing] = useState(false)
   const [isUpdatingAudio, setIsUpdatingAudio] = useState(false)
+  const [serverWaking, setServerWaking] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const [result, setResult] = useState<SynthesizeResponse | null>(null)
@@ -170,25 +180,42 @@ export default function App() {
 
   const loadVoices = useCallback(async () => {
     setVoicesLoading(true)
+    const wakeTimer = window.setTimeout(() => setServerWaking(true), 3000)
     try {
-      const list = await fetchVoices()
-      setVoices(list)
-      if (list.length > 0 && !list.some((v) => v.id === selectedVoice)) {
-        setSelectedVoice(list[0].id)
+      let lastErr: unknown = null
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const list = await fetchVoices()
+          setVoices(list)
+          setServerWaking(false)
+          if (list.length > 0 && !list.some((v) => v.id === selectedVoice)) {
+            setSelectedVoice(list[0].id)
+          }
+          return
+        } catch (err) {
+          lastErr = err
+          if (attempt < 2) {
+            setServerWaking(true)
+            await new Promise((r) => window.setTimeout(r, 3500))
+          }
+        }
       }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể tải danh sách giọng đọc.')
+      setErrorMsg(lastErr instanceof Error ? lastErr.message : 'Không thể tải danh sách giọng đọc.')
     } finally {
+      window.clearTimeout(wakeTimer)
+      setServerWaking(false)
       setVoicesLoading(false)
     }
   }, [selectedVoice])
 
   const refreshProjects = useCallback(async () => {
+    // Immediately hydrate from durable local storage so lessons never vanish on Render restarts
+    setProjects(listLocalProjects())
     try {
-      const list = await fetchProjects()
-      setProjects(list)
+      const remote = await fetchProjects()
+      setProjects(mergeRemoteAndLocalProjects(remote))
     } catch {
-      // non-blocking on startup
+      // keep local projects silently
     }
   }, [])
 
@@ -209,7 +236,7 @@ export default function App() {
 
   const handleTextChange = (val: string) => {
     setText(val)
-    if (normPreview && val.trim() !== normPreview.original_text) {
+    if (!normPreview || val.trim() !== normPreview.original_text) {
       setNormPreview(null)
       setEditedNormalized('')
       setCustomChunkBreaks(null)
@@ -280,7 +307,7 @@ export default function App() {
         if (overrides?.preserveWordIdx !== undefined && overrides.preserveWordIdx >= 0) {
           const clampedIdx = Math.min(overrides.preserveWordIdx, Math.max(0, res.words.length - 1))
           const targetMs = res.words[clampedIdx]?.start_ms ?? 0
-          audioSync.scheduleSwapAtWord(targetMs, Boolean(overrides.resumePlay))
+          audioSync.scheduleSwapAtWord(targetMs, Boolean(overrides.resumePlay), apiUrl(res.audio_url))
         }
 
         if (result && res.original_text !== result.original_text) {
@@ -417,30 +444,60 @@ export default function App() {
 
   const handleSaveProject = async (title: string) => {
     if (!text.trim()) return
+    const autoTitle =
+      title.trim() ||
+      text
+        .trim()
+        .split(/\s+/)
+        .slice(0, 7)
+        .join(' ') + (text.trim().split(/\s+/).length > 7 ? '...' : '')
+
+    const settingsPayload = {
+      voice: selectedVoice,
+      rate,
+      ipaMode,
+      showWordStress,
+      showSentenceStress,
+      enhanceStress,
+      showFinalConsonants,
+      finalConsonantMode,
+      chunkMode,
+      chunkDisplayStyle,
+      chunkPauseMs,
+      customChunkBreaks,
+      fontSize,
+      lineHeight,
+    }
+    const normStr = editedNormalized.trim() || result?.normalized_text || text
+
     try {
-      const saved = await createProject({
-        title,
-        original_text: text,
-        normalized_text: editedNormalized.trim() || result?.normalized_text || text,
-        settings: {
-          voice: selectedVoice,
-          rate,
-          ipaMode,
-          showWordStress,
-          showSentenceStress,
-          enhanceStress,
-          showFinalConsonants,
-          finalConsonantMode,
-          chunkMode,
-          chunkDisplayStyle,
-          chunkPauseMs,
-          customChunkBreaks,
-          fontSize,
-          lineHeight,
-        },
-        result,
-        audio_key: result?.audio_key ?? null,
-      })
+      let saved
+      try {
+        saved = await createProject({
+          title: autoTitle,
+          original_text: text,
+          normalized_text: normStr,
+          settings: settingsPayload,
+          result,
+          audio_key: result?.audio_key ?? null,
+        })
+      } catch {
+        // Fallback local save if backend is temporarily unreachable
+        const now = new Date().toISOString()
+        saved = {
+          id: `local_${Date.now().toString(36)}`,
+          title: autoTitle,
+          original_text: text,
+          normalized_text: normStr,
+          settings: settingsPayload,
+          result,
+          audio_key: result?.audio_key ?? null,
+          word_count: text.trim().split(/\s+/).length,
+          created_at: now,
+          updated_at: now,
+        }
+      }
+      upsertLocalProject(saved)
       setActiveProjectId(saved.id)
       await refreshProjects()
       showToast(`Đã lưu bài “${saved.title}”!`)
@@ -451,7 +508,11 @@ export default function App() {
 
   const handleLoadProject = async (id: string) => {
     try {
-      const proj = await fetchProjectDetail(id)
+      let proj = getLocalProjectDetail(id)
+      if (!proj) {
+        proj = await fetchProjectDetail(id)
+        upsertLocalProject(proj)
+      }
       setActiveProjectId(proj.id)
       setText(proj.original_text)
       setEditedNormalized(proj.normalized_text)
@@ -473,35 +534,74 @@ export default function App() {
       if (typeof s.fontSize === 'number') setFontSize(s.fontSize)
       if (typeof s.lineHeight === 'number') setLineHeight(s.lineHeight)
 
-      if (proj.result) {
-        setResult(proj.result)
-      }
       setProjectsOpen(false)
-      showToast(`Đã mở bài “${proj.title}”`)
+
+      // Check if cached audio file still exists on server (Render ephemeral /tmp may have reset)
+      let audioStillExists = false
+      if (proj.result?.audio_url) {
+        try {
+          const check = await fetch(apiUrl(proj.result.audio_url), { method: 'HEAD' })
+          audioStillExists = check.ok
+        } catch {
+          audioStillExists = false
+        }
+      }
+
+      if (proj.result && audioStillExists) {
+        setResult(proj.result)
+        showToast(`Đã mở bài “${proj.title}”`)
+      } else {
+        setResult(null)
+        showToast(`Đã mở bài “${proj.title}” — đang tạo lại âm thanh...`)
+        setIsSynthesizing(true)
+        try {
+          const fresh = await synthesizePassage({
+            text: proj.original_text,
+            normalized_text: proj.normalized_text || null,
+            voice: s.voice || selectedVoice,
+            rate: typeof s.rate === 'number' ? s.rate : rate,
+            final_consonant_mode: s.finalConsonantMode || 'off',
+            enhance_stress: Boolean(s.enhanceStress),
+            chunk_mode: Boolean(s.chunkMode),
+            chunk_pause_ms: typeof s.chunkPauseMs === 'number' ? s.chunkPauseMs : 450,
+            custom_chunk_breaks: s.customChunkBreaks ?? null,
+          })
+          setResult(fresh)
+          upsertLocalProject({ ...proj, result: fresh, audio_key: fresh.audio_key })
+        } finally {
+          setIsSynthesizing(false)
+        }
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Không thể tải bài luyện đã lưu.')
     }
   }
 
   const handleRenameProject = async (id: string, title: string) => {
+    renameLocalProject(id, title)
     try {
-      await renameProject(id, title)
-      await refreshProjects()
-      showToast('Đã đổi tên bài luyện.')
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể đổi tên bài.')
+      if (!id.startsWith('local_')) {
+        await renameProject(id, title)
+      }
+    } catch {
+      // local rename already succeeded
     }
+    await refreshProjects()
+    showToast('Đã đổi tên bài luyện.')
   }
 
   const handleDeleteProject = async (id: string) => {
+    deleteLocalProject(id)
     try {
-      await deleteProject(id)
-      if (activeProjectId === id) setActiveProjectId(null)
-      await refreshProjects()
-      showToast('Đã xoá bài luyện.')
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể xoá bài.')
+      if (!id.startsWith('local_')) {
+        await deleteProject(id)
+      }
+    } catch {
+      // local delete already succeeded
     }
+    if (activeProjectId === id) setActiveProjectId(null)
+    await refreshProjects()
+    showToast('Đã xoá bài luyện.')
   }
 
   // --- Global Keyboard Shortcuts ---
@@ -602,6 +702,15 @@ export default function App() {
       )}
 
       <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-4 p-4 sm:p-6">
+        {serverWaking && (
+          <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs font-medium text-amber-800 dark:text-amber-200">
+            <CloudSun className="h-4 w-4 shrink-0 animate-pulse text-amber-500" />
+            <span>
+              Máy chủ backend đang thức dậy (gói miễn phí mất khoảng 20–40 giây ở lần truy cập đầu tiên). Hệ thống sẽ tự kết nối lại...
+            </span>
+          </div>
+        )}
+
         {errorMsg && (
           <div
             role="alert"
@@ -739,6 +848,25 @@ export default function App() {
               onAdvanceChunkWait={audioSync.advanceFromChunkWait}
               onReplayWaitingChunk={audioSync.replayWaitingChunk}
             />
+
+            {result && (
+              <ShadowRecorderPanel
+                targetLabel={
+                  waitingChunk
+                    ? `Cụm ${waitingChunk.index + 1}`
+                    : `Câu ${Math.min(audioSync.activeSentenceIndex + 1, result.sentences.length)}`
+                }
+                targetText={
+                  waitingChunk
+                    ? waitingChunk.text
+                    : result.sentences[audioSync.activeSentenceIndex]?.text ?? result.original_text
+                }
+                onPlayReference={() => {
+                  if (waitingChunk) audioSync.replayWaitingChunk()
+                  else audioSync.replayCurrentSentence()
+                }}
+              />
+            )}
 
             {result && (
               <FinalConsonantPanel

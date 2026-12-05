@@ -1,16 +1,19 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
+import re
 import subprocess
 import tempfile
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.config import AUDIO_DIR, EXPORT_DIR, UPLOAD_DIR, resolve_ffmpeg
 from app.models.schemas import (
@@ -25,8 +28,13 @@ from app.services.audio_utils import SAMPLE_RATE, decode_to_pcm, encode_pcm_to_m
 logger = logging.getLogger(__name__)
 
 AspectRatio = Literal["16:9", "9:16"]
+VideoQuality = Literal["720p", "1080p"]
 VideoTheme = Literal["midnight", "warm_studio", "clean_light", "youtube_bold"]
 ChunkStyle = Literal["slash", "tint"]
+
+_RE_ASSET_ID = re.compile(r"^[a-f0-9]{16}\.(png|jpg|jpeg|webp)$")
+_TMP_TTL_SECONDS = 2 * 3600
+_MAX_JOBS_KEPT = 40
 
 
 class ExportVideoRequest(BaseModel):
@@ -43,6 +51,7 @@ class ExportVideoRequest(BaseModel):
 
     # Video options
     aspect_ratio: AspectRatio = "16:9"
+    quality: VideoQuality = "720p"
     theme: VideoTheme = "midnight"
     bg_color: str | None = None
     bg_image_id: str | None = None
@@ -55,6 +64,15 @@ class ExportVideoRequest(BaseModel):
     show_chunks: bool = False
     chunk_display_style: ChunkStyle = "slash"
     show_sentence_stress: bool = False
+
+    @field_validator("bg_image_id", "logo_image_id")
+    @classmethod
+    def validate_asset_id(cls, v: str | None) -> str | None:
+        if v is None or v == "":
+            return None
+        if not _RE_ASSET_ID.match(v):
+            raise ValueError("Mã tệp ảnh nền hoặc logo không hợp lệ.")
+        return v
 
 
 class ExportJobStatus(BaseModel):
@@ -414,7 +432,23 @@ class VideoExportManager:
     def get_job(self, job_id: str) -> ExportJobStatus | None:
         return self._jobs.get(job_id)
 
+    def _cleanup_old_files(self) -> None:
+        """Prune expired temporary exports/uploads and cap in-memory job history."""
+        cutoff = time.time() - _TMP_TTL_SECONDS
+        for folder in (EXPORT_DIR, UPLOAD_DIR):
+            try:
+                for p in folder.iterdir():
+                    if p.is_file() and p.stat().st_mtime < cutoff:
+                        p.unlink(missing_ok=True)
+            except Exception:
+                pass
+        if len(self._jobs) > _MAX_JOBS_KEPT:
+            for old_id in list(self._jobs.keys())[:-_MAX_JOBS_KEPT]:
+                if self._jobs[old_id].status in ("completed", "failed"):
+                    self._jobs.pop(old_id, None)
+
     def create_job(self, req: ExportVideoRequest) -> ExportJobStatus:
+        self._cleanup_old_files()
         job_id = uuid.uuid4().hex[:16]
         job = ExportJobStatus(
             job_id=job_id,
@@ -574,20 +608,25 @@ class VideoExportManager:
         out_mp4_path: Path,
     ) -> None:
         fps = 30
-        width, height = (1920, 1080) if req.aspect_ratio == "16:9" else (1080, 1920)
         is_portrait = req.aspect_ratio == "9:16"
+        if req.quality == "720p":
+            width, height = (720, 1280) if is_portrait else (1280, 720)
+            scale = 1280 / 1920
+        else:
+            width, height = (1080, 1920) if is_portrait else (1920, 1080)
+            scale = 1.0
         palette = THEMES[req.theme]
         fc_colors = FC_COLORS_LIGHT if req.theme == "clean_light" else FC_COLORS_DARK
         bg_override = _parse_hex_color(req.bg_color)
 
         reg_font_path, bold_font_path = _resolve_font_paths()
-        word_size = 54 if not is_portrait else 48
-        ipa_size = 24 if not is_portrait else 22
-        badge_size = 20
-        title_size = 32 if not is_portrait else 28
-        pill_size = 22
-        card_big_size = 64 if not is_portrait else 50
-        card_sub_size = 30 if not is_portrait else 26
+        word_size = max(24, round((48 if is_portrait else 54) * scale))
+        ipa_size = max(14, round((22 if is_portrait else 24) * scale))
+        badge_size = max(13, round(20 * scale))
+        title_size = max(18, round((28 if is_portrait else 32) * scale))
+        pill_size = max(14, round(22 * scale))
+        card_big_size = max(32, round((50 if is_portrait else 64) * scale))
+        card_sub_size = max(18, round((26 if is_portrait else 30) * scale))
 
         word_font = _load_font(reg_font_path, word_size)
         word_bold_font = _load_font(bold_font_path, word_size)
@@ -598,10 +637,10 @@ class VideoExportManager:
         card_big_font = _load_font(bold_font_path, card_big_size)
         card_sub_font = _load_font(reg_font_path, card_sub_size)
 
-        header_h = 104 if not is_portrait else 120
-        margin_x = 120 if not is_portrait else 72
-        line_step = (word_size + ipa_size + 46) if req.show_ipa else (word_size + 44)
-        para_gap = 42
+        header_h = round((120 if is_portrait else 104) * scale)
+        margin_x = round((72 if is_portrait else 120) * scale)
+        line_step = (word_size + ipa_size + round(46 * scale)) if req.show_ipa else (word_size + round(44 * scale))
+        para_gap = round(42 * scale)
         focus_y = int(height * 0.36)
 
         base_canvas = _build_base_canvas(
@@ -709,8 +748,12 @@ class VideoExportManager:
             "libx264",
             "-preset",
             "veryfast",
+            "-threads",
+            "1",
+            "-x264-params",
+            "rc-lookahead=10:sync-lookahead=0:ref=1",
             "-crf",
-            "20",
+            "21",
             "-pix_fmt",
             "yuv420p",
             "-c:a",
@@ -893,6 +936,9 @@ class VideoExportManager:
                 draw.rectangle([(0, height - bar_h), (prog_w, height)], fill=palette.accent)
 
                 proc.stdin.write(frame.tobytes())
+                del frame
+                if f_idx % 150 == 149:
+                    gc.collect()
 
             proc.stdin.close()
             self._update(job_id, progress=98, stage_label="Đang hoàn thiện file MP4 (H.264 + AAC)...")

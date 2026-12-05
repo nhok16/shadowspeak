@@ -111,52 +111,58 @@ class EdgeTTSProvider(TTSProvider):
         rate: float,
     ) -> tuple[bytes, list[WordBoundary]]:
         rate_str = rate_float_to_percent(rate)
-        boundaries: list[WordBoundary] = []
-        audio_bytes = bytearray()
+        last_exc: Exception | None = None
+        retry_delays = (0.8, 1.8)
 
-        try:
-            communicate = edge_tts.Communicate(
-                text=text,
-                voice=voice,
-                rate=rate_str,
-                boundary="WordBoundary",
-            )
-            async with asyncio.timeout(60):
-                async for chunk in communicate.stream():
-                    chunk_type = chunk.get("type")
-                    if chunk_type == "audio":
-                        audio_bytes.extend(chunk["data"])
-                    elif chunk_type == "WordBoundary":
-                        offset_ticks = int(chunk["offset"])
-                        duration_ticks = int(chunk["duration"])
-                        start_ms = round(offset_ticks / 10_000)
-                        end_ms = round((offset_ticks + duration_ticks) / 10_000)
-                        boundaries.append(
-                            WordBoundary(
-                                word=str(chunk["text"]),
-                                start_ms=start_ms,
-                                end_ms=max(start_ms + 10, end_ms),
+        for attempt in range(len(retry_delays) + 1):
+            boundaries: list[WordBoundary] = []
+            audio_bytes = bytearray()
+            try:
+                communicate = edge_tts.Communicate(
+                    text=text,
+                    voice=voice,
+                    rate=rate_str,
+                    boundary="WordBoundary",
+                )
+                async with asyncio.timeout(60):
+                    async for chunk in communicate.stream():
+                        chunk_type = chunk.get("type")
+                        if chunk_type == "audio":
+                            audio_bytes.extend(chunk["data"])
+                        elif chunk_type == "WordBoundary":
+                            offset_ticks = int(chunk["offset"])
+                            duration_ticks = int(chunk["duration"])
+                            start_ms = round(offset_ticks / 10_000)
+                            end_ms = round((offset_ticks + duration_ticks) / 10_000)
+                            boundaries.append(
+                                WordBoundary(
+                                    word=str(chunk["text"]),
+                                    start_ms=start_ms,
+                                    end_ms=max(start_ms + 10, end_ms),
+                                )
                             )
-                        )
-        except TimeoutError as exc:
-            raise TTSNetworkError(
-                "Kết nối tới dịch vụ giọng đọc bị quá thời gian chờ. Vui lòng kiểm tra mạng và thử lại."
-            ) from exc
-        except (aiohttp.ClientError, OSError) as exc:
-            raise TTSNetworkError(
-                "Không thể kết nối tới máy chủ giọng đọc (mất mạng hoặc bị chặn). Vui lòng thử lại sau."
-            ) from exc
-        except edge_tts.exceptions.NoAudioReceived as exc:
-            raise TTSError(
-                "Không nhận được âm thanh từ dịch vụ TTS. Vui lòng kiểm tra văn bản tiếng Anh hoặc thử đổi giọng khác."
-            ) from exc
-        except Exception as exc:
-            raise TTSError(f"Lỗi tổng hợp giọng đọc: {exc}") from exc
+                if audio_bytes:
+                    return bytes(audio_bytes), boundaries
+                last_exc = TTSError("Dịch vụ TTS trả về file âm thanh rỗng. Vui lòng thử lại.")
+            except (TimeoutError, aiohttp.ClientError, OSError) as exc:
+                last_exc = TTSNetworkError(
+                    "Không thể kết nối tới máy chủ giọng đọc (mất mạng hoặc quá thời gian chờ). Vui lòng thử lại."
+                )
+                last_exc.__cause__ = exc
+            except edge_tts.exceptions.NoAudioReceived as exc:
+                last_exc = TTSError(
+                    "Không nhận được âm thanh từ dịch vụ TTS. Vui lòng kiểm tra văn bản tiếng Anh hoặc thử đổi giọng khác."
+                )
+                last_exc.__cause__ = exc
+            except Exception as exc:
+                raise TTSError(f"Lỗi tổng hợp giọng đọc: {exc}") from exc
 
-        if not audio_bytes:
-            raise TTSError("Dịch vụ TTS trả về file âm thanh rỗng. Vui lòng thử lại.")
+            if attempt < len(retry_delays):
+                logger.warning("Edge TTS attempt %d failed; retrying in %.1fs...", attempt + 1, retry_delays[attempt])
+                await asyncio.sleep(retry_delays[attempt])
 
-        return bytes(audio_bytes), boundaries
+        assert last_exc is not None
+        raise last_exc
 
     async def synthesize(
         self,

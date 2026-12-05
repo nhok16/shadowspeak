@@ -427,9 +427,34 @@ export function useAudioSync(
     })
   }, [])
 
-  const scheduleSwapAtWord = useCallback((targetMs: number, shouldPlay: boolean) => {
-    pendingSwapRef.current = { targetMs, shouldPlay }
-  }, [])
+  const scheduleSwapAtWord = useCallback(
+    (targetMs: number, shouldPlay: boolean, newAudioUrl?: string) => {
+      const audio = audioRef.current
+      // If the URL did not change and metadata is already ready, seek immediately without waiting for loadedmetadata
+      if (
+        audio &&
+        newAudioUrl &&
+        audioUrl === newAudioUrl &&
+        audio.readyState >= 1
+      ) {
+        pendingSwapRef.current = null
+        audio.currentTime = Math.min(targetMs / 1000, Math.max(0, (audio.duration || 9999) - 0.05))
+        setCurrentTimeMs(targetMs)
+        const wIdx = findWordIndexAtTime(wordsRef.current, targetMs)
+        activeWordRef.current = wIdx
+        setActiveWordIndex(wIdx)
+        if (wIdx >= 0 && wordsRef.current[wIdx]) {
+          activeChunkTargetRef.current = wordsRef.current[wIdx].chunk_index
+        }
+        if (shouldPlay) {
+          void audio.play().catch(() => setIsPlaying(false))
+        }
+        return
+      }
+      pendingSwapRef.current = { targetMs, shouldPlay }
+    },
+    [audioUrl],
+  )
 
   return {
     audioRef,

@@ -1,21 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  BookMarked,
   CheckCircle2,
+  ChevronDown,
   FileText,
   Loader2,
-  Sparkles,
   Square,
   Volume2,
   Wand2,
 } from 'lucide-react'
 import type { NormalizeResponse, VoiceInfo } from '../types'
 import { apiUrl } from '../api/client'
+import { DEFAULT_SAMPLE_TEXT, SAMPLE_PASSAGES } from '../data/samplePassages'
 
 const MAX_CHARS = 5000
 
-export const SAMPLE_PASSAGE = `Dr. Lin started her morning at 7:30am with a $5 cup of fresh coffee. In 2025, over 50% of English learners practiced speaking for at least 15 minutes every single day. They watched short videos, asked thoughtful questions, and worked hard to pronounce final sounds clearly.
-
-When you shadow a native speaker, don't rush through the endings of words like "worked", "watched", or "asks". Instead, listen carefully to the natural rhythm, breathe between meaningful phrases, and imitate both the melody & the crisp consonants. Small daily steps build lasting confidence in U.S. and U.K. conversations.`
+export const SAMPLE_PASSAGE = DEFAULT_SAMPLE_TEXT
 
 interface InputPanelProps {
   text: string
@@ -50,6 +50,7 @@ export function InputPanel({
 }: InputPanelProps) {
   const [previewingVoice, setPreviewingVoice] = useState<string | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
+  const [libraryOpen, setLibraryOpen] = useState(false)
   const previewAudioRef = useRef<HTMLAudioElement | null>(null)
 
   const charCount = text.length
@@ -103,14 +104,45 @@ export function InputPanel({
             <FileText className="h-4 w-4 text-indigo-500" />
             <span>Đoạn văn tiếng Anh</span>
           </label>
-          <button
-            type="button"
-            onClick={() => onTextChange(SAMPLE_PASSAGE)}
-            className="inline-flex items-center gap-1 rounded-md bg-indigo-500/10 px-2.5 py-1 text-xs font-medium text-indigo-600 transition hover:bg-indigo-500/20 dark:bg-indigo-400/15 dark:text-indigo-300 dark:hover:bg-indigo-400/25"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>Nạp đoạn mẫu (~100 từ)</span>
-          </button>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setLibraryOpen((o) => !o)}
+              className="inline-flex items-center gap-1 rounded-md bg-indigo-500/10 px-2.5 py-1 text-xs font-medium text-indigo-600 transition hover:bg-indigo-500/20 dark:bg-indigo-400/15 dark:text-indigo-300 dark:hover:bg-indigo-400/25"
+            >
+              <BookMarked className="h-3.5 w-3.5" />
+              <span>Thư viện mẫu ({SAMPLE_PASSAGES.length})</span>
+              <ChevronDown className={`h-3 w-3 transition-transform ${libraryOpen ? 'rotate-180' : ''}`} />
+            </button>
+
+            {libraryOpen && (
+              <div className="absolute right-0 z-30 mt-1.5 w-80 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-[#121826]">
+                {SAMPLE_PASSAGES.map((sample) => (
+                  <button
+                    key={sample.id}
+                    type="button"
+                    onClick={() => {
+                      onTextChange(sample.text)
+                      setLibraryOpen(false)
+                    }}
+                    className="flex w-full flex-col rounded-lg px-2.5 py-2 text-left transition hover:bg-indigo-500/10"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        {sample.title}
+                      </span>
+                      <span className="shrink-0 rounded bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-indigo-600 dark:text-indigo-300">
+                        {sample.level}
+                      </span>
+                    </div>
+                    <span className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      {sample.focus}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         <textarea

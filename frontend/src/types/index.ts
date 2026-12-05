@@ -4,6 +4,7 @@ export type IpaDisplayMode = 'off' | 'ruby' | 'sentence'
 export type ChunkDisplayStyle = 'slash' | 'tint'
 export type ChunkWaitMode = 'auto' | 'space'
 export type AspectRatio = '16:9' | '9:16'
+export type VideoQuality = '720p' | '1080p'
 export type VideoTheme = 'midnight' | 'warm_studio' | 'clean_light' | 'youtube_bold'
 
 export interface VoiceInfo {
@@ -146,6 +147,7 @@ export interface ExportVideoRequest {
   chunk_pause_ms: number
   custom_chunk_breaks?: number[] | null
   aspect_ratio: AspectRatio
+  quality?: VideoQuality
   theme: VideoTheme
   bg_color?: string | null
   bg_image_id?: string | null
