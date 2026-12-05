@@ -41,6 +41,41 @@ def decode_to_pcm(audio_path: Path, sample_rate: int = SAMPLE_RATE) -> bytes:
     return proc.stdout
 
 
+def decode_mp3_bytes_to_pcm(mp3_bytes: bytes, sample_rate: int = SAMPLE_RATE) -> bytes:
+    """Decode in-memory MP3 bytes to mono s16le PCM via stdin pipe (zero temp disk I/O)."""
+    if not mp3_bytes:
+        return b""
+    ffmpeg = resolve_ffmpeg()
+    proc = subprocess.run(
+        [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "mp3",
+            "-i",
+            "pipe:0",
+            "-f",
+            "s16le",
+            "-acodec",
+            "pcm_s16le",
+            "-ac",
+            "1",
+            "-ar",
+            str(sample_rate),
+            "pipe:1",
+        ],
+        input=mp3_bytes,
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"FFmpeg giải mã luồng MP3 thất bại: {err}")
+    return proc.stdout
+
+
 def encode_pcm_to_mp3(
     pcm_bytes: bytes,
     output_path: Path,

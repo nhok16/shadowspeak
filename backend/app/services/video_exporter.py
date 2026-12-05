@@ -228,6 +228,13 @@ class LaidOutWord:
     text_width: int
     ipa_width: int
     slash_before: bool = False
+    pre_text: str = ""
+    tail_text: str = ""
+    post_text: str = ""
+    pre_w_reg: int = 0
+    pre_w_bold: int = 0
+    tail_w_bold: int = 0
+    badge_w: int = 0
 
 
 @dataclass
@@ -240,6 +247,7 @@ class LaidOutLine:
 @dataclass
 class PassTimeline:
     label: str
+    pill_w: int
     start_ms: int
     end_ms: int
     words: list[WordToken]
@@ -253,6 +261,7 @@ def _layout_words(
     canvas_w: int,
     margin_x: int,
     word_font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    word_bold_font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
     ipa_font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
     badge_font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
     show_ipa: bool,
@@ -282,11 +291,31 @@ def _layout_words(
             and w.sentence_index == words[idx - 1].sentence_index
         )
         t_w = int(word_font.getlength(w.display))
-        badge_w = 0
-        if show_fc and w.final_consonant and w.final_consonant.suffix_ipa:
-            badge_w = int(badge_font.getlength(w.final_consonant.suffix_ipa)) + 14
+        fc = w.final_consonant if show_fc else None
+        badge_box_w = 0
+        badge_inner_w = 0
+        pre_text = ""
+        tail_text = ""
+        post_text = ""
+        pre_w_reg = 0
+        pre_w_bold = 0
+        tail_w_bold = 0
+
+        if fc:
+            pre_text = w.display[: fc.letters_start]
+            tail_text = w.display[fc.letters_start : fc.letters_end]
+            post_text = w.display[fc.letters_end :]
+            if pre_text:
+                pre_w_reg = int(word_font.getlength(pre_text))
+                pre_w_bold = int(word_bold_font.getlength(pre_text))
+            if tail_text:
+                tail_w_bold = int(word_bold_font.getlength(tail_text))
+            if fc.suffix_ipa:
+                badge_inner_w = int(badge_font.getlength(fc.suffix_ipa)) + 10
+                badge_box_w = badge_inner_w + 4
+
         ipa_w = int(ipa_font.getlength(w.ipa)) if (show_ipa and w.ipa) else 0
-        box_w = max(t_w + badge_w, ipa_w) + 12
+        box_w = max(t_w + badge_box_w, ipa_w) + 12
 
         extra = slash_w if slash_before else 0
         if cur_line.words and (cur_x + extra + box_w) > (margin_x + max_w):
@@ -308,6 +337,13 @@ def _layout_words(
                 text_width=t_w,
                 ipa_width=ipa_w,
                 slash_before=slash_before and extra > 0,
+                pre_text=pre_text,
+                tail_text=tail_text,
+                post_text=post_text,
+                pre_w_reg=pre_w_reg,
+                pre_w_bold=pre_w_bold,
+                tail_w_bold=tail_w_bold,
+                badge_w=badge_inner_w,
             )
         )
         word_to_line_y[w.index] = cur_y
@@ -663,6 +699,7 @@ class VideoExportManager:
                 canvas_w=width,
                 margin_x=margin_x,
                 word_font=word_font,
+                word_bold_font=word_bold_font,
                 ipa_font=ipa_font,
                 badge_font=badge_font,
                 show_ipa=req.show_ipa,
@@ -675,6 +712,7 @@ class VideoExportManager:
             timelines.append(
                 PassTimeline(
                     label=label,
+                    pill_w=int(pill_font.getlength(label)) + 34,
                     start_ms=s_ms,
                     end_ms=e_ms,
                     words=synth.words,
@@ -771,6 +809,15 @@ class VideoExportManager:
 
         smooth_scroll_y = 0.0
         last_timeline_idx = -1
+        cached_body_img: Image.Image | None = None
+        cached_body_key: tuple[int, int, int] | None = None
+        cached_prog_w = -1
+        cached_frame_bytes = b""
+        reused_frames = 0
+        bar_h = 8
+        view_top = header_h + 24
+        view_bottom = height - 48
+        pill_fill_text = (255, 255, 255) if req.theme != "youtube_bold" else (9, 9, 11)
 
         try:
             for f_idx in range(total_frames):
@@ -787,6 +834,7 @@ class VideoExportManager:
                 # Intro card window
                 if intro_ms > 0 and t_ms < intro_ms:
                     proc.stdin.write(intro_frame_bytes)
+                    reused_frames += 1
                     continue
 
                 # Determine active timeline or transition card
@@ -801,6 +849,7 @@ class VideoExportManager:
                     # Check if in transition between pass 1 and pass 2
                     if len(timelines) == 2 and timelines[0].end_ms < t_ms < timelines[1].start_ms:
                         proc.stdin.write(transition_frame_bytes)
+                        reused_frames += 1
                         continue
                     # Outro hold on final timeline
                     active_tl = timelines[-1]
@@ -814,32 +863,42 @@ class VideoExportManager:
                 active_w_idx = _find_word_idx(active_tl.words, rel_ms)
                 if active_w_idx >= 0:
                     target_line_y = float(active_tl.word_to_line_y.get(active_w_idx, 0))
-                    smooth_scroll_y += (target_line_y - smooth_scroll_y) * 0.22
+                    if abs(target_line_y - smooth_scroll_y) < 0.6:
+                        smooth_scroll_y = target_line_y
+                    else:
+                        smooth_scroll_y += (target_line_y - smooth_scroll_y) * 0.22
+
+                scroll_y_int = round(smooth_scroll_y)
+                prog_w = int(width * (f_idx / max(1, total_frames - 1)))
+                body_key = (active_tl_idx, active_w_idx, scroll_y_int)
+
+                if body_key == cached_body_key and cached_body_img is not None:
+                    reused_frames += 1
+                    if prog_w != cached_prog_w:
+                        pdraw = ImageDraw.Draw(cached_body_img)
+                        pdraw.rectangle([(0, height - bar_h), (width, height)], fill=palette.header_bg[:3])
+                        pdraw.rectangle([(0, height - bar_h), (prog_w, height)], fill=palette.accent)
+                        cached_prog_w = prog_w
+                        cached_frame_bytes = cached_body_img.tobytes()
+                    proc.stdin.write(cached_frame_bytes)
+                    continue
 
                 frame = base_canvas.copy()
                 draw = ImageDraw.Draw(frame)
 
-                # Pass mode pill in top-right of header
-                pill_w = int(draw.textlength(active_tl.label, font=pill_font)) + 34
-                px1 = width - 48 - pill_w
+                # Pass mode pill in top-right of header (pre-measured width)
+                px1 = width - 48 - active_tl.pill_w
                 py1 = (header_h - 40) // 2
                 draw.rounded_rectangle(
-                    [(px1, py1), (px1 + pill_w, py1 + 40)],
+                    [(px1, py1), (px1 + active_tl.pill_w, py1 + 40)],
                     radius=20,
                     fill=palette.accent,
                 )
-                draw.text(
-                    (px1 + 17, py1 + 7),
-                    active_tl.label,
-                    font=pill_font,
-                    fill=(255, 255, 255) if req.theme != "youtube_bold" else (9, 9, 11),
-                )
+                draw.text((px1 + 17, py1 + 7), active_tl.label, font=pill_font, fill=pill_fill_text)
 
                 # Draw visible teleprompter lines
-                view_top = header_h + 24
-                view_bottom = height - 48
                 for line in active_tl.lines:
-                    screen_y = int(focus_y + line.y - smooth_scroll_y)
+                    screen_y = focus_y + line.y - scroll_y_int
                     if screen_y + line.height < view_top or screen_y > view_bottom:
                         continue
 
@@ -874,9 +933,11 @@ class VideoExportManager:
                             )
 
                         # Choose base text color & weight
+                        use_bold = False
                         if is_active:
                             base_col = palette.highlight_text
                             use_font = word_bold_font
+                            use_bold = True
                         elif is_past:
                             base_col = palette.text_past
                             use_font = word_font
@@ -885,38 +946,35 @@ class VideoExportManager:
                             use_font = word_font
                         else:
                             base_col = palette.text_upcoming
-                            use_font = word_bold_font if (req.show_sentence_stress and w.is_content_word) else word_font
+                            use_bold = req.show_sentence_stress and w.is_content_word
+                            use_font = word_bold_font if use_bold else word_font
 
-                        # Draw word with optional final-consonant colored tail
+                        # Draw word with optional final-consonant colored tail (pre-measured offsets)
                         fc = w.final_consonant if req.show_final_consonants else None
                         if fc and not is_past:
-                            pre = w.display[: fc.letters_start]
-                            tail = w.display[fc.letters_start : fc.letters_end]
-                            post = w.display[fc.letters_end :]
                             cx = lw.x + 2
-                            if pre:
-                                draw.text((cx, screen_y), pre, font=use_font, fill=base_col)
-                                cx += int(draw.textlength(pre, font=use_font))
+                            if lw.pre_text:
+                                draw.text((cx, screen_y), lw.pre_text, font=use_font, fill=base_col)
+                                cx += lw.pre_w_bold if use_bold else lw.pre_w_reg
                             tail_col = (
                                 (255, 241, 118)
                                 if (is_active and req.theme != "youtube_bold")
                                 else (fc_colors[fc.category] if not is_active else palette.highlight_text)
                             )
-                            draw.text((cx, screen_y), tail, font=word_bold_font, fill=tail_col)
-                            cx += int(draw.textlength(tail, font=word_bold_font))
-                            if post:
-                                draw.text((cx, screen_y), post, font=use_font, fill=base_col)
+                            draw.text((cx, screen_y), lw.tail_text, font=word_bold_font, fill=tail_col)
+                            cx += lw.tail_w_bold
+                            if lw.post_text:
+                                draw.text((cx, screen_y), lw.post_text, font=use_font, fill=base_col)
                         else:
                             draw.text((lw.x + 2, screen_y), w.display, font=use_font, fill=base_col)
 
-                        # Tiny -s / -ed suffix badge
+                        # Tiny -s / -ed suffix badge (pre-measured width)
                         if fc and fc.suffix_ipa and not is_past:
                             bx = lw.x + lw.text_width + 6
                             by = screen_y - 2
-                            bw = int(draw.textlength(fc.suffix_ipa, font=badge_font)) + 10
                             badge_bg = palette.accent if is_active else fc_colors[fc.category]
                             badge_fg = (9, 9, 11) if not is_active else (255, 255, 255)
-                            draw.rounded_rectangle([(bx, by), (bx + bw, by + 26)], radius=6, fill=badge_bg)
+                            draw.rounded_rectangle([(bx, by), (bx + lw.badge_w, by + 26)], radius=6, fill=badge_bg)
                             draw.text((bx + 5, by + 1), fc.suffix_ipa, font=badge_font, fill=badge_fg)
 
                         # Ruby IPA beneath word
@@ -930,15 +988,24 @@ class VideoExportManager:
                             )
 
                 # Bottom progress bar
-                bar_h = 8
-                prog_w = int(width * (f_idx / max(1, total_frames - 1)))
                 draw.rectangle([(0, height - bar_h), (width, height)], fill=palette.header_bg[:3])
                 draw.rectangle([(0, height - bar_h), (prog_w, height)], fill=palette.accent)
 
-                proc.stdin.write(frame.tobytes())
-                del frame
+                cached_body_img = frame
+                cached_body_key = body_key
+                cached_prog_w = prog_w
+                cached_frame_bytes = frame.tobytes()
+                proc.stdin.write(cached_frame_bytes)
                 if f_idx % 150 == 149:
                     gc.collect()
+
+            logger.info(
+                "Video job %s rendered %d frames (%d reused via frame cache, %.1f%%).",
+                job_id,
+                total_frames,
+                reused_frames,
+                (reused_frames * 100.0 / max(1, total_frames)),
+            )
 
             proc.stdin.close()
             self._update(job_id, progress=98, stage_label="Đang hoàn thiện file MP4 (H.264 + AAC)...")

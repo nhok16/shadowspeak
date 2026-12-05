@@ -91,3 +91,36 @@ def test_export_video_rejects_path_traversal_asset_ids() -> None:
                 },
             )
             assert resp.status_code == 422, f"Expected 422 for bad asset id {bad_id!r}, got {resp.status_code}"
+
+
+def test_gzip_and_cache_control_headers() -> None:
+    with TestClient(app) as client:
+        voices_resp = client.get("/api/voices", headers={"Accept-Encoding": "gzip"})
+        assert voices_resp.status_code == 200
+        assert "max-age=86400" in voices_resp.headers.get("cache-control", "")
+
+        long_text = " ".join(["Dr. Lin paid $5 at 7:30am in 2025 for fresh coffee."] * 12)
+        norm_resp = client.post(
+            "/api/normalize",
+            json={"text": long_text},
+            headers={"Accept-Encoding": "gzip"},
+        )
+        assert norm_resp.status_code == 200
+        assert norm_resp.headers.get("content-encoding") == "gzip"
+
+
+def test_decode_mp3_bytes_to_pcm_matches_file_decode(tmp_path) -> None:
+    from app.services.audio_utils import SAMPLE_RATE, decode_mp3_bytes_to_pcm, decode_to_pcm, encode_pcm_to_mp3, make_silence_pcm
+
+    pcm_in = make_silence_pcm(400, SAMPLE_RATE)
+    mp3_path = tmp_path / "sample.mp3"
+    encode_pcm_to_mp3(pcm_in, mp3_path, SAMPLE_RATE)
+    mp3_bytes = mp3_path.read_bytes()
+
+    pcm_from_file = decode_to_pcm(mp3_path, SAMPLE_RATE)
+    pcm_from_pipe = decode_mp3_bytes_to_pcm(mp3_bytes, SAMPLE_RATE)
+    assert len(pcm_from_pipe) > 0
+    # Non-seekable pipe:0 may retain up to ~15ms of LAME Xing trailing padding vs file seek
+    diff_ms = abs(len(pcm_from_pipe) - len(pcm_from_file)) / 2 / SAMPLE_RATE * 1000
+    assert diff_ms <= 20.0, f"PCM duration delta too large: {diff_ms:.1f}ms"
+    assert pcm_from_pipe[: len(pcm_from_file)] == pcm_from_file

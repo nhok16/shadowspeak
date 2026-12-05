@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { AlertCircle, CheckCircle2, CloudSun, RefreshCw, X } from 'lucide-react'
 import {
   ApiError,
@@ -14,18 +14,27 @@ import {
   synthesizeSingleWord,
   translateSentences,
 } from './api/client'
-import { ChunkEditorModal } from './components/ChunkEditorModal'
 import { ControlBar } from './components/ControlBar'
-import { ExportVideoModal } from './components/ExportVideoModal'
 import { FinalConsonantPanel } from './components/FinalConsonantPanel'
 import { Header } from './components/Header'
 import { InputPanel, SAMPLE_PASSAGE } from './components/InputPanel'
 import { PracticeToolbar } from './components/PracticeToolbar'
-import { ProjectsSidebar } from './components/ProjectsSidebar'
 import { ShadowRecorderPanel } from './components/ShadowRecorderPanel'
-import { ShortcutsModal } from './components/ShortcutsModal'
 import { SpeedControl } from './components/SpeedControl'
 import { TeleprompterView } from './components/TeleprompterView'
+
+const ChunkEditorModal = lazy(() =>
+  import('./components/ChunkEditorModal').then((m) => ({ default: m.ChunkEditorModal })),
+)
+const ExportVideoModal = lazy(() =>
+  import('./components/ExportVideoModal').then((m) => ({ default: m.ExportVideoModal })),
+)
+const ProjectsSidebar = lazy(() =>
+  import('./components/ProjectsSidebar').then((m) => ({ default: m.ProjectsSidebar })),
+)
+const ShortcutsModal = lazy(() =>
+  import('./components/ShortcutsModal').then((m) => ({ default: m.ShortcutsModal })),
+)
 import { useAudioSync } from './hooks/useAudioSync'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import {
@@ -234,16 +243,19 @@ export default function App() {
     chunkWaitMode,
   )
 
-  const handleTextChange = (val: string) => {
-    setText(val)
-    if (!normPreview || val.trim() !== normPreview.original_text) {
-      setNormPreview(null)
-      setEditedNormalized('')
-      setCustomChunkBreaks(null)
-    }
-  }
+  const handleTextChange = useCallback(
+    (val: string) => {
+      setText(val)
+      if (!normPreview || val.trim() !== normPreview.original_text) {
+        setNormPreview(null)
+        setEditedNormalized('')
+        setCustomChunkBreaks(null)
+      }
+    },
+    [normPreview],
+  )
 
-  const handleNormalize = async () => {
+  const handleNormalize = useCallback(async () => {
     setErrorMsg(null)
     setIsNormalizing(true)
     try {
@@ -255,7 +267,7 @@ export default function App() {
     } finally {
       setIsNormalizing(false)
     }
-  }
+  }, [text])
 
   const runSynthesize = useCallback(
     async (overrides?: {
@@ -367,20 +379,23 @@ export default function App() {
     [result, audioSync, runSynthesize],
   )
 
-  const handleFinalConsonantModeChange = (mode: FinalConsonantMode) => {
-    setFinalConsonantMode(mode)
-    if (!result) return
-    const wordIdx = Math.max(0, audioSync.activeWordRef.current)
-    const wasPlaying = audioSync.isPlaying
-    void runSynthesize({
-      finalConsonantMode: mode,
-      preserveWordIdx: wordIdx,
-      resumePlay: wasPlaying,
-      isAudioUpdate: true,
-    })
-  }
+  const handleFinalConsonantModeChange = useCallback(
+    (mode: FinalConsonantMode) => {
+      setFinalConsonantMode(mode)
+      if (!result) return
+      const wordIdx = Math.max(0, audioSync.activeWordRef.current)
+      const wasPlaying = audioSync.isPlaying
+      void runSynthesize({
+        finalConsonantMode: mode,
+        preserveWordIdx: wordIdx,
+        resumePlay: wasPlaying,
+        isAudioUpdate: true,
+      })
+    },
+    [result, audioSync, runSynthesize],
+  )
 
-  const handleToggleEnhanceStress = () => {
+  const handleToggleEnhanceStress = useCallback(() => {
     const next = !enhanceStress
     setEnhanceStress(next)
     if (next && !showSentenceStress) setShowSentenceStress(true)
@@ -393,7 +408,7 @@ export default function App() {
       resumePlay: wasPlaying,
       isAudioUpdate: true,
     })
-  }
+  }, [enhanceStress, showSentenceStress, result, audioSync, runSynthesize])
 
   const handleToggleChunkMode = useCallback(() => {
     const next = !chunkMode
@@ -409,23 +424,26 @@ export default function App() {
     })
   }, [chunkMode, result, audioSync, runSynthesize])
 
-  const handleChunkPauseMsChange = (ms: number) => {
-    setChunkPauseMs(ms)
-    if (!result || !chunkMode) return
-    if (chunkPauseDebounceRef.current !== null) {
-      window.clearTimeout(chunkPauseDebounceRef.current)
-    }
-    const wordIdx = Math.max(0, audioSync.activeWordRef.current)
-    const wasPlaying = audioSync.isPlaying
-    chunkPauseDebounceRef.current = window.setTimeout(() => {
-      void runSynthesize({
-        chunkPauseMs: ms,
-        preserveWordIdx: wordIdx,
-        resumePlay: wasPlaying,
-        isAudioUpdate: true,
-      })
-    }, 300)
-  }
+  const handleChunkPauseMsChange = useCallback(
+    (ms: number) => {
+      setChunkPauseMs(ms)
+      if (!result || !chunkMode) return
+      if (chunkPauseDebounceRef.current !== null) {
+        window.clearTimeout(chunkPauseDebounceRef.current)
+      }
+      const wordIdx = Math.max(0, audioSync.activeWordRef.current)
+      const wasPlaying = audioSync.isPlaying
+      chunkPauseDebounceRef.current = window.setTimeout(() => {
+        void runSynthesize({
+          chunkPauseMs: ms,
+          preserveWordIdx: wordIdx,
+          resumePlay: wasPlaying,
+          isAudioUpdate: true,
+        })
+      }, 300)
+    },
+    [result, chunkMode, audioSync, runSynthesize],
+  )
 
   const handleApplyCustomChunks = (breaks: number[] | null) => {
     setCustomChunkBreaks(breaks)
@@ -646,36 +664,71 @@ export default function App() {
   }, [showVietnamese, result, fetchTranslationsIfNeeded])
 
   // --- Single-word slow pronunciation drill ---
-  const playWordClip = (url: string) => {
+  const playWordClip = useCallback((url: string) => {
     if (!wordAudioRef.current) wordAudioRef.current = new Audio()
     const audio = wordAudioRef.current
     audio.pause()
     audio.src = apiUrl(url)
     void audio.play().catch(() => {})
-  }
+  }, [])
 
-  const handleDrillWord = async (rawWord: string) => {
-    const clean = rawWord.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9']+$/g, '') || rawWord
-    setLoadingWord(clean)
-    try {
-      const res = await synthesizeSingleWord(clean, selectedVoice)
-      setActiveWordDrill(res)
-      playWordClip(res.audio_url)
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : `Không thể phát âm riêng từ "${clean}".`)
-    } finally {
-      setLoadingWord(null)
-    }
-  }
+  const handleDrillWord = useCallback(
+    async (rawWord: string) => {
+      const clean = rawWord.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9']+$/g, '') || rawWord
+      setLoadingWord(clean)
+      try {
+        const res = await synthesizeSingleWord(clean, selectedVoice)
+        setActiveWordDrill(res)
+        playWordClip(res.audio_url)
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : `Không thể phát âm riêng từ "${clean}".`)
+      } finally {
+        setLoadingWord(null)
+      }
+    },
+    [selectedVoice, playWordClip],
+  )
 
-  const handleSpeakWordToken = (word: WordToken) => {
-    void handleDrillWord(word.display)
-  }
+  const handleSpeakWordToken = useCallback(
+    (word: WordToken) => {
+      void handleDrillWord(word.display)
+    },
+    [handleDrillWord],
+  )
+
+  const handleWordClick = useCallback(
+    (idx: number) => {
+      audioSync.seekToWord(idx, true)
+    },
+    [audioSync.seekToWord],
+  )
+
+  const handleLoadSample = useCallback(() => {
+    handleTextChange(SAMPLE_PASSAGE)
+  }, [handleTextChange])
+
+  const handleToggleWordStress = useCallback(() => setShowWordStress((v) => !v), [])
+  const handleToggleSentenceStress = useCallback(() => setShowSentenceStress((v) => !v), [])
+  const handleToggleFinalConsonants = useCallback(() => setShowFinalConsonants((v) => !v), [])
+  const handleToggleVietnamese = useCallback(() => setShowVietnamese((v) => !v), [])
+  const handleOpenChunkEditor = useCallback(() => setChunkEditorOpen(true), [])
+  const handleNormalizeClick = useCallback(() => void handleNormalize(), [handleNormalize])
+  const handleSynthesizeClick = useCallback(() => void runSynthesize(), [runSynthesize])
+  const handleDrillWordClick = useCallback((w: string) => void handleDrillWord(w), [handleDrillWord])
+  const handleCloseDrill = useCallback(() => setActiveWordDrill(null), [])
+  const handleReplayDrill = useCallback(() => {
+    if (activeWordDrill) playWordClip(activeWordDrill.audio_url)
+  }, [activeWordDrill, playWordClip])
 
   const waitingChunk =
     result && audioSync.waitingChunkIndex !== null
       ? result.chunks[audioSync.waitingChunkIndex] ?? null
       : null
+
+  const handlePlayReference = useCallback(() => {
+    if (waitingChunk) audioSync.replayWaitingChunk()
+    else audioSync.replayCurrentSentence()
+  }, [waitingChunk, audioSync.replayWaitingChunk, audioSync.replayCurrentSentence])
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -756,8 +809,8 @@ export default function App() {
             onEditedNormalizedChange={setEditedNormalized}
             isNormalizing={isNormalizing}
             isSynthesizing={isSynthesizing}
-            onNormalize={() => void handleNormalize()}
-            onSynthesize={() => void runSynthesize()}
+            onNormalize={handleNormalizeClick}
+            onSynthesize={handleSynthesizeClick}
           />
 
           <section className="flex flex-col gap-3">
@@ -773,13 +826,13 @@ export default function App() {
               ipaMode={ipaMode}
               onIpaModeChange={setIpaMode}
               showWordStress={showWordStress}
-              onToggleWordStress={() => setShowWordStress((v) => !v)}
+              onToggleWordStress={handleToggleWordStress}
               showSentenceStress={showSentenceStress}
-              onToggleSentenceStress={() => setShowSentenceStress((v) => !v)}
+              onToggleSentenceStress={handleToggleSentenceStress}
               enhanceStress={enhanceStress}
               onToggleEnhanceStress={handleToggleEnhanceStress}
               showFinalConsonants={showFinalConsonants}
-              onToggleFinalConsonants={() => setShowFinalConsonants((v) => !v)}
+              onToggleFinalConsonants={handleToggleFinalConsonants}
               finalConsonantMode={finalConsonantMode}
               onFinalConsonantModeChange={handleFinalConsonantModeChange}
               chunkMode={chunkMode}
@@ -789,10 +842,10 @@ export default function App() {
               chunkPauseMs={chunkPauseMs}
               onChunkPauseMsChange={handleChunkPauseMsChange}
               canEditChunks={Boolean(result)}
-              onOpenChunkEditor={() => setChunkEditorOpen(true)}
+              onOpenChunkEditor={handleOpenChunkEditor}
               showVietnamese={showVietnamese}
               isTranslating={isTranslating}
-              onToggleVietnamese={() => setShowVietnamese((v) => !v)}
+              onToggleVietnamese={handleToggleVietnamese}
             />
 
             <TeleprompterView
@@ -813,9 +866,9 @@ export default function App() {
               isTranslating={isTranslating}
               onFontSizeChange={setFontSize}
               onLineHeightChange={setLineHeight}
-              onWordClick={(idx) => audioSync.seekToWord(idx, true)}
+              onWordClick={handleWordClick}
               onSpeakWord={handleSpeakWordToken}
-              onLoadSample={() => handleTextChange(SAMPLE_PASSAGE)}
+              onLoadSample={handleLoadSample}
             />
 
             <ControlBar
@@ -861,10 +914,7 @@ export default function App() {
                     ? waitingChunk.text
                     : result.sentences[audioSync.activeSentenceIndex]?.text ?? result.original_text
                 }
-                onPlayReference={() => {
-                  if (waitingChunk) audioSync.replayWaitingChunk()
-                  else audioSync.replayCurrentSentence()
-                }}
+                onPlayReference={handlePlayReference}
               />
             )}
 
@@ -873,54 +923,58 @@ export default function App() {
                 items={result.final_consonant_summary}
                 activeWordDrill={activeWordDrill}
                 loadingWord={loadingWord}
-                onDrillWord={(w) => void handleDrillWord(w)}
-                onCloseDrill={() => setActiveWordDrill(null)}
-                onReplayDrill={() => activeWordDrill && playWordClip(activeWordDrill.audio_url)}
+                onDrillWord={handleDrillWordClick}
+                onCloseDrill={handleCloseDrill}
+                onReplayDrill={handleReplayDrill}
               />
             )}
           </section>
         </div>
       </main>
 
-      {chunkEditorOpen && result && (
-        <ChunkEditorModal
-          words={result.words}
-          chunks={result.chunks}
-          onClose={() => setChunkEditorOpen(false)}
-          onApply={handleApplyCustomChunks}
-        />
-      )}
+      <Suspense fallback={null}>
+        {chunkEditorOpen && result && (
+          <ChunkEditorModal
+            words={result.words}
+            chunks={result.chunks}
+            onClose={() => setChunkEditorOpen(false)}
+            onApply={handleApplyCustomChunks}
+          />
+        )}
 
-      {exportModalOpen && result && (
-        <ExportVideoModal
-          result={result}
-          editedNormalized={editedNormalized}
-          customChunkBreaks={customChunkBreaks}
-          finalConsonantMode={finalConsonantMode}
-          enhanceStress={enhanceStress}
-          chunkMode={chunkMode}
-          chunkPauseMs={chunkPauseMs}
-          chunkDisplayStyle={chunkDisplayStyle}
-          showIpa={ipaMode !== 'off'}
-          showFinalConsonants={showFinalConsonants}
-          showSentenceStress={showSentenceStress}
-          onClose={() => setExportModalOpen(false)}
-        />
-      )}
+        {exportModalOpen && result && (
+          <ExportVideoModal
+            result={result}
+            editedNormalized={editedNormalized}
+            customChunkBreaks={customChunkBreaks}
+            finalConsonantMode={finalConsonantMode}
+            enhanceStress={enhanceStress}
+            chunkMode={chunkMode}
+            chunkPauseMs={chunkPauseMs}
+            chunkDisplayStyle={chunkDisplayStyle}
+            showIpa={ipaMode !== 'off'}
+            showFinalConsonants={showFinalConsonants}
+            showSentenceStress={showSentenceStress}
+            onClose={() => setExportModalOpen(false)}
+          />
+        )}
 
-      <ProjectsSidebar
-        open={projectsOpen}
-        projects={projects}
-        activeProjectId={activeProjectId}
-        canSaveCurrent={Boolean(text.trim())}
-        onClose={() => setProjectsOpen(false)}
-        onSaveCurrent={handleSaveProject}
-        onLoadProject={handleLoadProject}
-        onRenameProject={handleRenameProject}
-        onDeleteProject={handleDeleteProject}
-      />
+        {projectsOpen && (
+          <ProjectsSidebar
+            open={projectsOpen}
+            projects={projects}
+            activeProjectId={activeProjectId}
+            canSaveCurrent={Boolean(text.trim())}
+            onClose={() => setProjectsOpen(false)}
+            onSaveCurrent={handleSaveProject}
+            onLoadProject={handleLoadProject}
+            onRenameProject={handleRenameProject}
+            onDeleteProject={handleDeleteProject}
+          />
+        )}
 
-      {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
+        {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
+      </Suspense>
     </div>
   )
 }

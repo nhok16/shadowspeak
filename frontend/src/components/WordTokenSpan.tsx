@@ -1,3 +1,4 @@
+import { memo, useCallback, useMemo } from 'react'
 import { Volume2 } from 'lucide-react'
 import type { FinalConsonantCategory, IpaDisplayMode, WordToken } from '../types'
 
@@ -58,12 +59,12 @@ interface WordTokenSpanProps {
   showWordStress: boolean
   showSentenceStress: boolean
   showFinalConsonants: boolean
-  setRef: (node: HTMLSpanElement | null) => void
+  registerWordRef: (wordIndex: number, node: HTMLSpanElement | null) => void
   onWordClick: (wordIndex: number) => void
   onSpeakWord: (word: WordToken) => void
 }
 
-export function WordTokenSpan({
+export const WordTokenSpan = memo(function WordTokenSpan({
   word,
   isActive,
   isPast,
@@ -71,15 +72,29 @@ export function WordTokenSpan({
   showWordStress,
   showSentenceStress,
   showFinalConsonants,
-  setRef,
+  registerWordRef,
   onWordClick,
   onSpeakWord,
 }: WordTokenSpanProps) {
   const fc = showFinalConsonants ? word.final_consonant : null
   const stressedSpan = showWordStress ? word.stressed_span : null
-  const finalRange: [number, number] | null = fc ? [fc.letters_start, fc.letters_end] : null
 
-  const segments = segmentWordDisplay(word.display, stressedSpan, finalRange)
+  const segments = useMemo(
+    () =>
+      segmentWordDisplay(
+        word.display,
+        stressedSpan,
+        fc ? [fc.letters_start, fc.letters_end] : null,
+      ),
+    [word.display, stressedSpan, fc],
+  )
+
+  const handleRef = useCallback(
+    (node: HTMLSpanElement | null) => {
+      registerWordRef(word.index, node)
+    },
+    [registerWordRef, word.index],
+  )
 
   // Sentence stress visual weight
   const sentenceStressClass = showSentenceStress
@@ -106,7 +121,7 @@ export function WordTokenSpan({
   return (
     <span className="group/word relative inline-flex flex-col items-center align-baseline">
       <span
-        ref={setRef}
+        ref={handleRef}
         data-word-idx={word.index}
         onClick={() => onWordClick(word.index)}
         title={tooltip}
@@ -175,4 +190,4 @@ export function WordTokenSpan({
       )}
     </span>
   )
-}
+})

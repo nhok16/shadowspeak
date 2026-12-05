@@ -41,7 +41,7 @@ def get_spacy_nlp() -> Any:
         try:
             import spacy
 
-            _nlp_model = spacy.load("en_core_web_sm")
+            _nlp_model = spacy.load("en_core_web_sm", disable=["ner", "lemmatizer"])
         except Exception as exc:
             logger.warning("spaCy en_core_web_sm unavailable (%s); using lexicon POS fallback.", exc)
             _nlp_load_failed = True

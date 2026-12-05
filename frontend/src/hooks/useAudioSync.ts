@@ -64,6 +64,7 @@ export function useAudioSync(
   const chunkWaitModeRef = useRef(chunkWaitMode)
   const activeChunkTargetRef = useRef<number>(0)
   const waitingChunkRef = useRef<number | null>(null)
+  const lastReportedTimeMsRef = useRef<number>(-1000)
 
   wordsRef.current = words
   sentencesRef.current = sentences
@@ -118,6 +119,7 @@ export function useAudioSync(
       activeChunkTargetRef.current = chunkIdx
       lockedSentenceRef.current = targetChunk.sentence_index
       audio.currentTime = targetChunk.start_ms / 1000
+      lastReportedTimeMsRef.current = targetChunk.start_ms
       setCurrentTimeMs(targetChunk.start_ms)
       activeWordRef.current = targetChunk.start_word_idx
       setActiveWordIndex(targetChunk.start_word_idx)
@@ -198,7 +200,11 @@ export function useAudioSync(
       }
     }
 
-    setCurrentTimeMs(ms)
+    // Throttle scrubber time state (~8Hz) while keeping word highlight & loop checks at full 60fps
+    if (Math.abs(ms - lastReportedTimeMsRef.current) >= 120) {
+      lastReportedTimeMsRef.current = ms
+      setCurrentTimeMs(ms)
+    }
     const idx = findWordIndexAtTime(wordsRef.current, ms)
     if (idx !== activeWordRef.current) {
       activeWordRef.current = idx
@@ -312,6 +318,7 @@ export function useAudioSync(
       clearChunkWait()
       const clamped = Math.max(0, Math.min(ms, durationMs || ms))
       audio.currentTime = clamped / 1000
+      lastReportedTimeMsRef.current = clamped
       setCurrentTimeMs(clamped)
       const idx = findWordIndexAtTime(wordsRef.current, clamped)
       activeWordRef.current = idx

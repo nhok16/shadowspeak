@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import {
   BookMarked,
   CheckCircle2,
@@ -33,7 +33,7 @@ interface InputPanelProps {
   onSynthesize: () => void
 }
 
-export function InputPanel({
+export const InputPanel = memo(function InputPanel({
   text,
   onTextChange,
   voices,
@@ -360,4 +360,4 @@ export function InputPanel({
       </button>
     </aside>
   )
-}
+})

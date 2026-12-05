@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ALargeSmall,
   AlignJustify,
@@ -36,6 +36,8 @@ interface TeleprompterViewProps {
 interface SentenceBlock {
   sentenceIndex: number
   words: WordToken[]
+  chunkGroups: { chunkIndex: number; words: WordToken[] }[]
+  sentIpa: string
   paragraphBreakAfter: boolean
 }
 
@@ -52,7 +54,7 @@ function groupWordsByChunk(words: WordToken[]): { chunkIndex: number; words: Wor
   return groups
 }
 
-export function TeleprompterView({
+export const TeleprompterView = memo(function TeleprompterView({
   result,
   activeWordIndex,
   waitingChunkIndex,
@@ -80,10 +82,15 @@ export function TeleprompterView({
   const userScrolledUntilRef = useRef<number>(0)
   const [showFollowBtn, setShowFollowBtn] = useState(false)
 
+  const registerWordRef = useCallback((wordIndex: number, node: HTMLSpanElement | null) => {
+    if (node) wordRefs.current.set(wordIndex, node)
+    else wordRefs.current.delete(wordIndex)
+  }, [])
+
   const sentenceBlocks = useMemo<SentenceBlock[]>(() => {
     if (!result) return []
-    const blocks: SentenceBlock[] = []
-    let current: SentenceBlock | null = null
+    const rawBlocks: { sentenceIndex: number; words: WordToken[]; paragraphBreakAfter: boolean }[] = []
+    let current: { sentenceIndex: number; words: WordToken[]; paragraphBreakAfter: boolean } | null = null
 
     for (const w of result.words) {
       if (!current || current.sentenceIndex !== w.sentence_index) {
@@ -92,15 +99,38 @@ export function TeleprompterView({
           words: [],
           paragraphBreakAfter: false,
         }
-        blocks.push(current)
+        rawBlocks.push(current)
       }
       current.words.push(w)
       if (w.paragraph_break_after) {
         current.paragraphBreakAfter = true
       }
     }
-    return blocks
+    return rawBlocks.map((b) => ({
+      ...b,
+      chunkGroups: groupWordsByChunk(b.words),
+      sentIpa: b.words
+        .map((w) => w.ipa?.replace(/^\/|\/$/g, '') ?? '')
+        .filter(Boolean)
+        .join(' '),
+    }))
   }, [result])
+
+  const paragraphGroups = useMemo(() => {
+    const paras: { words: WordToken[]; chunkGroups: { chunkIndex: number; words: WordToken[] }[] }[] = []
+    let buf: WordToken[] = []
+    for (const block of sentenceBlocks) {
+      buf.push(...block.words)
+      if (block.paragraphBreakAfter) {
+        paras.push({ words: buf, chunkGroups: groupWordsByChunk(buf) })
+        buf = []
+      }
+    }
+    if (buf.length > 0) {
+      paras.push({ words: buf, chunkGroups: groupWordsByChunk(buf) })
+    }
+    return paras
+  }, [sentenceBlocks])
 
   const scrollToWord = (wordIndex: number, force = false) => {
     const container = scrollContainerRef.current
@@ -144,7 +174,10 @@ export function TeleprompterView({
     }
   }
 
-  const renderWordList = (wordList: WordToken[]) => {
+  const renderWordList = (
+    wordList: WordToken[],
+    precomputedChunks: { chunkIndex: number; words: WordToken[] }[],
+  ) => {
     if (!chunkMode) {
       return wordList.map((word) => (
         <WordTokenSpan
@@ -156,18 +189,14 @@ export function TeleprompterView({
           showWordStress={showWordStress}
           showSentenceStress={showSentenceStress}
           showFinalConsonants={showFinalConsonants}
-          setRef={(node) => {
-            if (node) wordRefs.current.set(word.index, node)
-            else wordRefs.current.delete(word.index)
-          }}
+          registerWordRef={registerWordRef}
           onWordClick={onWordClick}
           onSpeakWord={onSpeakWord}
         />
       ))
     }
 
-    const chunkGroups = groupWordsByChunk(wordList)
-    return chunkGroups.map((cg, localIdx) => {
+    return precomputedChunks.map((cg, localIdx) => {
       const isWaiting = waitingChunkIndex === cg.chunkIndex
       const tintClass =
         chunkDisplayStyle === 'tint'
@@ -203,10 +232,7 @@ export function TeleprompterView({
               showWordStress={showWordStress}
               showSentenceStress={showSentenceStress}
               showFinalConsonants={showFinalConsonants}
-              setRef={(node) => {
-                if (node) wordRefs.current.set(word.index, node)
-                else wordRefs.current.delete(word.index)
-              }}
+              registerWordRef={registerWordRef}
               onWordClick={onWordClick}
               onSpeakWord={onSpeakWord}
             />
@@ -325,10 +351,6 @@ export function TeleprompterView({
           {useSentenceBlocks ? (
             <div className="space-y-6">
               {sentenceBlocks.map((block) => {
-                const sentIpa = block.words
-                  .map((w) => w.ipa?.replace(/^\/|\/$/g, '') ?? '')
-                  .filter(Boolean)
-                  .join(' ')
                 const viLine = translations[block.sentenceIndex]
                 return (
                   <div
@@ -338,12 +360,12 @@ export function TeleprompterView({
                     }`}
                   >
                     <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-2 tracking-[-0.01em]">
-                      {renderWordList(block.words)}
+                      {renderWordList(block.words, block.chunkGroups)}
                     </div>
 
-                    {ipaMode === 'sentence' && sentIpa && (
+                    {ipaMode === 'sentence' && block.sentIpa && (
                       <p className="mt-2 font-mono text-[14px] leading-relaxed text-indigo-600/90 dark:text-indigo-300/85">
-                        /{sentIpa}/
+                        /{block.sentIpa}/
                       </p>
                     )}
 
@@ -364,23 +386,14 @@ export function TeleprompterView({
             </div>
           ) : (
             <div>
-              {sentenceBlocks
-                .reduce<SentenceBlock[][]>((paras, block) => {
-                  if (paras.length === 0) paras.push([])
-                  paras[paras.length - 1].push(block)
-                  if (block.paragraphBreakAfter) paras.push([])
-                  return paras
-                }, [])
-                .map((paraBlocks, pIdx) =>
-                  paraBlocks.length === 0 ? null : (
-                    <div
-                      key={pIdx}
-                      className="mb-8 flex flex-wrap items-baseline gap-x-1.5 gap-y-2 tracking-[-0.01em]"
-                    >
-                      {renderWordList(paraBlocks.flatMap((b) => b.words))}
-                    </div>
-                  ),
-                )}
+              {paragraphGroups.map((para, pIdx) => (
+                <div
+                  key={pIdx}
+                  className="mb-8 flex flex-wrap items-baseline gap-x-1.5 gap-y-2 tracking-[-0.01em]"
+                >
+                  {renderWordList(para.words, para.chunkGroups)}
+                </div>
+              ))}
             </div>
           )}
         </div>
@@ -398,4 +411,4 @@ export function TeleprompterView({
       )}
     </div>
   )
-}
+})

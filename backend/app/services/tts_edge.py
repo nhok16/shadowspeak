@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import tempfile
 from pathlib import Path
 
 import aiohttp
@@ -11,7 +10,7 @@ import edge_tts
 from app.models.schemas import VoiceInfo
 from app.services.audio_utils import (
     SAMPLE_RATE,
-    decode_to_pcm,
+    decode_mp3_bytes_to_pcm,
     encode_pcm_to_mp3,
     make_silence_pcm,
     probe_audio_duration_ms,
@@ -216,18 +215,12 @@ class EdgeTTSProvider(TTSProvider):
         if len(non_empty) == 1 and non_empty[0][2] == 0:
             return await self.synthesize(non_empty[0][0], voice, non_empty[0][1], output_path)
 
-        sem = asyncio.Semaphore(4)
+        sem = asyncio.Semaphore(6)
 
         async def _synth_one(idx: int, seg_text: str, seg_rate: float) -> tuple[int, bytes, list[WordBoundary]]:
             async with sem:
                 mp3_bytes, bnds = await self._stream_edge_mp3(seg_text, voice, seg_rate)
-            with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
-                tf.write(mp3_bytes)
-                tmp_seg = Path(tf.name)
-            try:
-                pcm = await asyncio.to_thread(decode_to_pcm, tmp_seg, SAMPLE_RATE)
-            finally:
-                tmp_seg.unlink(missing_ok=True)
+            pcm = await asyncio.to_thread(decode_mp3_bytes_to_pcm, mp3_bytes, SAMPLE_RATE)
             return idx, pcm, bnds
 
         tasks = [

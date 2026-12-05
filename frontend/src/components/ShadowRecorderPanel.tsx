@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import {
   CheckCircle2,
   Download,
@@ -44,7 +44,7 @@ interface ShadowRecorderPanelProps {
   onPlayReference: () => void
 }
 
-export function ShadowRecorderPanel({
+export const ShadowRecorderPanel = memo(function ShadowRecorderPanel({
   targetLabel,
   targetText,
   onPlayReference,
@@ -372,4 +372,4 @@ export function ShadowRecorderPanel({
       )}
     </div>
   )
-}
+})

@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import {
   AudioWaveform,
   BookOpen,
@@ -49,7 +50,7 @@ const FC_MODES: { value: FinalConsonantMode; label: string }[] = [
   { value: 'strong', label: 'Mạnh' },
 ]
 
-export function PracticeToolbar({
+export const PracticeToolbar = memo(function PracticeToolbar({
   ipaMode,
   onIpaModeChange,
   showWordStress,
@@ -271,4 +272,4 @@ export function PracticeToolbar({
       </div>
     </div>
   )
-}
+})

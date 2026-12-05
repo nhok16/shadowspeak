@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import FileResponse
 
 from app.config import AUDIO_DIR, PREVIEW_DIR, WORD_AUDIO_DIR
@@ -323,9 +323,10 @@ async def run_synthesis_pipeline(req: SynthesizeRequest) -> SynthesizeResponse:
 
 
 @router.get("/voices", response_model=list[VoiceInfo])
-async def list_voices(provider: str = "edge") -> list[VoiceInfo]:
+async def list_voices(response: Response, provider: str = "edge") -> list[VoiceInfo]:
     try:
         tts = get_tts_provider(provider)
+        response.headers["Cache-Control"] = "public, max-age=86400"
         return tts.list_voices()
     except TTSVoiceError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -349,7 +350,12 @@ async def preview_voice(voice_id: str, provider: str = "edge") -> FileResponse:
         except TTSError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
-    return FileResponse(preview_path, media_type="audio/mpeg", filename=safe_name)
+    return FileResponse(
+        preview_path,
+        media_type="audio/mpeg",
+        filename=safe_name,
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @router.post("/normalize", response_model=NormalizeResponse)
@@ -422,14 +428,24 @@ async def serve_audio(filename: str) -> FileResponse:
     path = AUDIO_DIR / filename
     if not path.exists():
         raise HTTPException(status_code=404, detail="Không tìm thấy tệp âm thanh yêu cầu.")
-    return FileResponse(path, media_type="audio/mpeg", filename=filename)
+    return FileResponse(
+        path,
+        media_type="audio/mpeg",
+        filename=filename,
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
 
 
-@router.get("/media/words/{filename}")
+@router.api_route("/media/words/{filename}", methods=["GET", "HEAD"])
 async def serve_word_audio(filename: str) -> FileResponse:
     if "/" in filename or "\\" in filename or ".." in filename or not filename.endswith(".mp3"):
         raise HTTPException(status_code=400, detail="Tên tệp âm thanh không hợp lệ.")
     path = WORD_AUDIO_DIR / filename
     if not path.exists():
         raise HTTPException(status_code=404, detail="Không tìm thấy tệp âm thanh từ vựng.")
-    return FileResponse(path, media_type="audio/mpeg", filename=filename)
+    return FileResponse(
+        path,
+        media_type="audio/mpeg",
+        filename=filename,
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )

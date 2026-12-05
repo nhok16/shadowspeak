@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { Loader2, Volume2, X } from 'lucide-react'
 import type {
   FinalConsonantCategory,
@@ -65,7 +65,7 @@ interface FinalConsonantPanelProps {
   onReplayDrill: () => void
 }
 
-export function FinalConsonantPanel({
+export const FinalConsonantPanel = memo(function FinalConsonantPanel({
   items,
   activeWordDrill,
   loadingWord,
@@ -233,4 +233,4 @@ export function FinalConsonantPanel({
       </div>
     </div>
   )
-}
+})

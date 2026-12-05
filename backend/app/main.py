@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
@@ -7,6 +9,7 @@ from typing import AsyncIterator
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes_export import router as export_router
@@ -14,11 +17,30 @@ from app.api.routes_projects import router as projects_router
 from app.api.routes_tts import router as tts_router
 from app.db import init_db
 
+logger = logging.getLogger(__name__)
+
+
+def _prewarm_nlp_resources() -> None:
+    """Warm up cmudict and spaCy in a background thread so the first /api/synthesize is fast."""
+    try:
+        from app.services.nlp_analyzer import get_spacy_nlp
+        from app.services.phonetics import _get_cmudict
+
+        _get_cmudict()
+        get_spacy_nlp()
+    except Exception as exc:
+        logger.debug("Background NLP prewarm skipped: %s", exc)
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     init_db()
-    yield
+    warmup_task = asyncio.create_task(asyncio.to_thread(_prewarm_nlp_resources))
+    try:
+        yield
+    finally:
+        if not warmup_task.done():
+            warmup_task.cancel()
 
 
 app = FastAPI(
@@ -31,6 +53,8 @@ app = FastAPI(
 _extra_origins = [
     o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()
 ]
+
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 app.add_middleware(
     CORSMiddleware,
