@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: shadowspeak-backend
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: SHADOWSPEAK_DATA_DIR
+        value: /tmp/shadowspeak_data

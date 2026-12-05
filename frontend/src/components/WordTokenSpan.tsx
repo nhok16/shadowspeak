@@ -1,0 +1,178 @@
+import { Volume2 } from 'lucide-react'
+import type { FinalConsonantCategory, IpaDisplayMode, WordToken } from '../types'
+
+const CATEGORY_TEXT_CLASS: Record<FinalConsonantCategory, string> = {
+  plosive: 'text-amber-600 dark:text-amber-400 font-bold',
+  sibilant: 'text-cyan-600 dark:text-cyan-400 font-bold',
+  fricative: 'text-rose-600 dark:text-rose-400 font-bold',
+  nasal_lateral: 'text-emerald-600 dark:text-emerald-400 font-bold',
+}
+
+const CATEGORY_ACTIVE_CLASS: Record<FinalConsonantCategory, string> = {
+  plosive: 'text-amber-200 font-extrabold underline decoration-amber-300 underline-offset-4',
+  sibilant: 'text-cyan-200 font-extrabold underline decoration-cyan-300 underline-offset-4',
+  fricative: 'text-rose-200 font-extrabold underline decoration-rose-300 underline-offset-4',
+  nasal_lateral: 'text-emerald-200 font-extrabold underline decoration-emerald-300 underline-offset-4',
+}
+
+const SUFFIX_BADGE_CLASS: Record<FinalConsonantCategory, string> = {
+  plosive: 'bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/40',
+  sibilant: 'bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 border-cyan-500/40',
+  fricative: 'bg-rose-500/20 text-rose-700 dark:text-rose-300 border-rose-500/40',
+  nasal_lateral: 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/40',
+}
+
+interface TextSegment {
+  text: string
+  isStressed: boolean
+  isFinal: boolean
+}
+
+function segmentWordDisplay(
+  text: string,
+  stressedSpan: [number, number] | null,
+  finalRange: [number, number] | null,
+): TextSegment[] {
+  const n = text.length
+  if (n === 0) return []
+  const segments: TextSegment[] = []
+
+  for (let i = 0; i < n; i++) {
+    const isStressed = Boolean(stressedSpan && i >= stressedSpan[0] && i < stressedSpan[1])
+    const isFinal = Boolean(finalRange && i >= finalRange[0] && i < finalRange[1])
+    const prev = segments[segments.length - 1]
+    if (prev && prev.isStressed === isStressed && prev.isFinal === isFinal) {
+      prev.text += text[i]
+    } else {
+      segments.push({ text: text[i], isStressed, isFinal })
+    }
+  }
+  return segments
+}
+
+interface WordTokenSpanProps {
+  word: WordToken
+  isActive: boolean
+  isPast: boolean
+  ipaMode: IpaDisplayMode
+  showWordStress: boolean
+  showSentenceStress: boolean
+  showFinalConsonants: boolean
+  setRef: (node: HTMLSpanElement | null) => void
+  onWordClick: (wordIndex: number) => void
+  onSpeakWord: (word: WordToken) => void
+}
+
+export function WordTokenSpan({
+  word,
+  isActive,
+  isPast,
+  ipaMode,
+  showWordStress,
+  showSentenceStress,
+  showFinalConsonants,
+  setRef,
+  onWordClick,
+  onSpeakWord,
+}: WordTokenSpanProps) {
+  const fc = showFinalConsonants ? word.final_consonant : null
+  const stressedSpan = showWordStress ? word.stressed_span : null
+  const finalRange: [number, number] | null = fc ? [fc.letters_start, fc.letters_end] : null
+
+  const segments = segmentWordDisplay(word.display, stressedSpan, finalRange)
+
+  // Sentence stress visual weight
+  const sentenceStressClass = showSentenceStress
+    ? word.is_content_word
+      ? 'font-semibold'
+      : 'font-normal opacity-55'
+    : ''
+
+  const containerStateClass = isActive
+    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/30 dark:bg-indigo-500'
+    : isPast
+      ? 'text-slate-400 opacity-55 hover:bg-slate-100 hover:opacity-95 dark:text-slate-500 dark:hover:bg-slate-800/80'
+      : 'text-slate-900 hover:bg-indigo-500/10 dark:text-slate-100 dark:hover:bg-indigo-400/15'
+
+  const tooltip = [
+    `${(word.start_ms / 1000).toFixed(2)}s`,
+    word.ipa ?? '',
+    fc ? `Âm cuối: ${fc.cluster_ipa ?? fc.ipa}` : '',
+    'Bấm để nhảy tới · Bấm icon loa để nghe chậm',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+  return (
+    <span className="group/word relative inline-flex flex-col items-center align-baseline">
+      <span
+        ref={setRef}
+        data-word-idx={word.index}
+        onClick={() => onWordClick(word.index)}
+        title={tooltip}
+        className={`relative inline-flex cursor-pointer items-baseline rounded-lg px-1 py-0.5 transition-colors duration-100 ${containerStateClass} ${sentenceStressClass}`}
+      >
+        <span>
+          {segments.map((seg, idx) => {
+            const finalClass = seg.isFinal && fc
+              ? `${isActive ? CATEGORY_ACTIVE_CLASS[fc.category] : CATEGORY_TEXT_CLASS[fc.category]} ${
+                  fc.is_cluster ? 'underline decoration-dotted decoration-2 underline-offset-4' : ''
+                }`
+              : ''
+            const stressClass = seg.isStressed
+              ? isActive
+                ? 'font-extrabold underline decoration-white/60 underline-offset-2'
+                : 'font-extrabold text-slate-950 dark:text-white'
+              : ''
+            return (
+              <span key={idx} className={`${stressClass} ${finalClass}`.trim()}>
+                {seg.text}
+              </span>
+            )
+          })}
+        </span>
+
+        {/* Small suffix badge for -s/-es and -ed pronunciation */}
+        {fc?.suffix_ipa && (
+          <span
+            className={`ml-0.5 -translate-y-1.5 rounded border px-1 py-0 font-mono text-[10px] leading-[1.35] font-semibold ${
+              isActive
+                ? 'border-white/40 bg-white/20 text-white'
+                : SUFFIX_BADGE_CLASS[fc.category]
+            }`}
+          >
+            {fc.suffix_ipa}
+          </span>
+        )}
+
+        {/* Quick hover button to hear slow isolated word pronunciation */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation()
+            onSpeakWord(word)
+          }}
+          title={`Nghe riêng từ "${word.display}" (đọc chậm)`}
+          className="pointer-events-none absolute -top-3.5 right-0 z-20 inline-flex h-5 w-5 items-center justify-center rounded-full bg-slate-900/90 text-white opacity-0 shadow-sm transition group-hover/word:pointer-events-auto group-hover/word:opacity-100 hover:bg-indigo-600 dark:bg-indigo-500"
+        >
+          <Volume2 className="h-3 w-3" />
+        </button>
+      </span>
+
+      {/* Ruby IPA stacked neatly under the word */}
+      {ipaMode === 'ruby' && word.ipa && (
+        <span
+          className={`mt-0.5 select-none font-mono text-[0.44em] leading-tight tracking-tight ${
+            isActive
+              ? 'font-semibold text-indigo-500 dark:text-indigo-300'
+              : isPast
+                ? 'text-slate-400/60 dark:text-slate-600'
+                : 'text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          {word.ipa}
+        </span>
+      )}
+    </span>
+  )
+}

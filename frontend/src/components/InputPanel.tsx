@@ -1,0 +1,331 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  CheckCircle2,
+  FileText,
+  Loader2,
+  Sparkles,
+  Square,
+  Volume2,
+  Wand2,
+} from 'lucide-react'
+import type { NormalizeResponse, VoiceInfo } from '../types'
+import { apiUrl } from '../api/client'
+
+const MAX_CHARS = 5000
+
+export const SAMPLE_PASSAGE = `Dr. Lin started her morning at 7:30am with a $5 cup of fresh coffee. In 2025, over 50% of English learners practiced speaking for at least 15 minutes every single day. They watched short videos, asked thoughtful questions, and worked hard to pronounce final sounds clearly.
+
+When you shadow a native speaker, don't rush through the endings of words like "worked", "watched", or "asks". Instead, listen carefully to the natural rhythm, breathe between meaningful phrases, and imitate both the melody & the crisp consonants. Small daily steps build lasting confidence in U.S. and U.K. conversations.`
+
+interface InputPanelProps {
+  text: string
+  onTextChange: (value: string) => void
+  voices: VoiceInfo[]
+  voicesLoading: boolean
+  selectedVoice: string
+  onSelectVoice: (voiceId: string) => void
+  normPreview: NormalizeResponse | null
+  editedNormalized: string
+  onEditedNormalizedChange: (value: string) => void
+  isNormalizing: boolean
+  isSynthesizing: boolean
+  onNormalize: () => void
+  onSynthesize: () => void
+}
+
+export function InputPanel({
+  text,
+  onTextChange,
+  voices,
+  voicesLoading,
+  selectedVoice,
+  onSelectVoice,
+  normPreview,
+  editedNormalized,
+  onEditedNormalizedChange,
+  isNormalizing,
+  isSynthesizing,
+  onNormalize,
+  onSynthesize,
+}: InputPanelProps) {
+  const [previewingVoice, setPreviewingVoice] = useState<string | null>(null)
+  const [previewError, setPreviewError] = useState<string | null>(null)
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null)
+
+  const charCount = text.length
+  const isOverLimit = charCount > MAX_CHARS
+  const isEmpty = text.trim().length === 0
+
+  useEffect(() => {
+    return () => {
+      previewAudioRef.current?.pause()
+    }
+  }, [])
+
+  const handlePreviewVoice = async (voice: VoiceInfo) => {
+    setPreviewError(null)
+    if (previewingVoice === voice.id) {
+      previewAudioRef.current?.pause()
+      setPreviewingVoice(null)
+      return
+    }
+    if (!previewAudioRef.current) {
+      previewAudioRef.current = new Audio()
+    }
+    const audio = previewAudioRef.current
+    audio.pause()
+    audio.src = apiUrl(voice.preview_url)
+    setPreviewingVoice(voice.id)
+    audio.onended = () => setPreviewingVoice(null)
+    audio.onerror = () => {
+      setPreviewingVoice(null)
+      setPreviewError(`Không thể nghe thử giọng ${voice.name}. Vui lòng kiểm tra kết nối mạng.`)
+    }
+    try {
+      await audio.play()
+    } catch {
+      setPreviewingVoice(null)
+      setPreviewError(`Không thể phát bản nghe thử giọng ${voice.name}.`)
+    }
+  }
+
+  const changedSpans = normPreview?.spans.filter((s) => s.changed) ?? []
+
+  return (
+    <aside className="flex flex-col gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm dark:border-slate-800/90 dark:bg-[#121826]">
+      {/* Passage Input */}
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <label
+            htmlFor="passage-input"
+            className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100"
+          >
+            <FileText className="h-4 w-4 text-indigo-500" />
+            <span>Đoạn văn tiếng Anh</span>
+          </label>
+          <button
+            type="button"
+            onClick={() => onTextChange(SAMPLE_PASSAGE)}
+            className="inline-flex items-center gap-1 rounded-md bg-indigo-500/10 px-2.5 py-1 text-xs font-medium text-indigo-600 transition hover:bg-indigo-500/20 dark:bg-indigo-400/15 dark:text-indigo-300 dark:hover:bg-indigo-400/25"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Nạp đoạn mẫu (~100 từ)</span>
+          </button>
+        </div>
+
+        <textarea
+          id="passage-input"
+          value={text}
+          onChange={(e) => onTextChange(e.target.value)}
+          rows={7}
+          placeholder="Dán đoạn văn tiếng Anh bạn muốn luyện nói / shadowing vào đây... (hỗ trợ số, tiền tệ như $5, viết tắt như Dr., U.S.)"
+          className={`w-full resize-y rounded-xl border bg-slate-50 px-3.5 py-3 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 dark:bg-[#0B0F19] dark:text-slate-100 dark:placeholder:text-slate-500 ${
+            isOverLimit
+              ? 'border-rose-500 focus:ring-rose-500/30'
+              : 'border-slate-200 focus:border-indigo-500 focus:ring-indigo-500/25 dark:border-slate-700/80 dark:focus:border-indigo-400'
+          }`}
+        />
+
+        <div className="flex items-start justify-between gap-3 text-xs">
+          <span className={isOverLimit ? 'font-medium text-rose-500' : 'text-slate-500 dark:text-slate-400'}>
+            {isOverLimit
+              ? `Vượt quá giới hạn! Vui lòng rút gọn dưới ${MAX_CHARS.toLocaleString('vi-VN')} ký tự.`
+              : 'Khuyên dùng 50–300 từ mỗi bài để luyện shadowing hiệu quả.'}
+          </span>
+          <span
+            className={`shrink-0 font-mono ${
+              isOverLimit ? 'font-semibold text-rose-500' : 'text-slate-400 dark:text-slate-500'
+            }`}
+          >
+            {charCount.toLocaleString('vi-VN')} / {MAX_CHARS.toLocaleString('vi-VN')}
+          </span>
+        </div>
+      </div>
+
+      {/* Step 1.5: Normalization Preview & Edit */}
+      <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-[#0B0F19]/70">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+              Chuẩn hoá trước khi đọc
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Đổi số, tiền tệ, viết tắt thành chữ để khớp 100% âm thanh &amp; chữ
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isEmpty || isOverLimit || isNormalizing}
+            onClick={onNormalize}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          >
+            {isNormalizing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Wand2 className="h-3.5 w-3.5 text-indigo-500" />
+            )}
+            <span>Xem chuẩn hoá</span>
+          </button>
+        </div>
+
+        {normPreview && (
+          <div className="mt-3 space-y-2.5 border-t border-slate-200/80 pt-3 dark:border-slate-800">
+            {changedSpans.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {changedSpans.slice(0, 12).map((sp) => (
+                  <span
+                    key={sp.index}
+                    className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-700 dark:bg-amber-400/10 dark:text-amber-300"
+                  >
+                    <span className="font-mono font-semibold">{sp.display}</span>
+                    <span className="opacity-60">→</span>
+                    <span>{sp.normalized}</span>
+                  </span>
+                ))}
+                {changedSpans.length > 12 && (
+                  <span className="text-[11px] text-slate-400">
+                    +{changedSpans.length - 12} mục khác
+                  </span>
+                )}
+              </div>
+            ) : (
+              <p className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>Đoạn văn đã sạch, không cần chuyển đổi số/viết tắt.</span>
+              </p>
+            )}
+
+            <div>
+              <label
+                htmlFor="normalized-edit"
+                className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400"
+              >
+                Văn bản gửi cho giọng đọc (bạn có thể chỉnh sửa trực tiếp nếu muốn):
+              </label>
+              <textarea
+                id="normalized-edit"
+                value={editedNormalized}
+                onChange={(e) => onEditedNormalizedChange(e.target.value)}
+                rows={3}
+                className="w-full resize-y rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs leading-relaxed text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-700/80 dark:bg-[#121826] dark:text-slate-200"
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Voice Selector */}
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center justify-between">
+          <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            Chọn giọng đọc Neural
+          </span>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            US &amp; UK · Nghe thử miễn phí
+          </span>
+        </div>
+
+        {voicesLoading ? (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1">
+            {[0, 1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className="h-14 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800/70"
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="grid max-h-60 grid-cols-1 gap-1.5 overflow-y-auto pr-1">
+            {voices.map((v) => {
+              const selected = v.id === selectedVoice
+              const playingPreview = previewingVoice === v.id
+              return (
+                <div
+                  key={v.id}
+                  onClick={() => onSelectVoice(v.id)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      onSelectVoice(v.id)
+                    }
+                  }}
+                  className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 transition ${
+                    selected
+                      ? 'border-indigo-500 bg-indigo-50/80 ring-1 ring-indigo-500/30 dark:border-indigo-400/80 dark:bg-indigo-500/15'
+                      : 'border-slate-200/80 bg-slate-50/60 hover:border-slate-300 dark:border-slate-800 dark:bg-[#0B0F19]/50 dark:hover:border-slate-700'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-slate-700 dark:bg-slate-700/80 dark:text-slate-200">
+                        {v.accent}
+                      </span>
+                      <span className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        {v.name}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                      {v.description_vi}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void handlePreviewVoice(v)
+                    }}
+                    title="Nghe thử giọng này"
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
+                      playingPreview
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-white text-slate-600 hover:bg-indigo-50 hover:text-indigo-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {playingPreview ? (
+                      <>
+                        <Square className="h-3 w-3 fill-current" />
+                        <span>Dừng</span>
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="h-3.5 w-3.5" />
+                        <span>Thử</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        )}
+
+        {previewError && (
+          <p className="text-xs text-rose-500 dark:text-rose-400">{previewError}</p>
+        )}
+      </div>
+
+      {/* Primary Generate Button */}
+      <button
+        type="button"
+        disabled={isEmpty || isOverLimit || isSynthesizing || !selectedVoice}
+        onClick={onSynthesize}
+        className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white shadow-sm shadow-indigo-500/25 transition hover:bg-indigo-500 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {isSynthesizing ? (
+          <>
+            <Loader2 className="h-4 w-4 animate-spin" />
+            <span>Đang tạo giọng đọc &amp; đồng bộ từ...</span>
+          </>
+        ) : (
+          <>
+            <Volume2 className="h-4 w-4" />
+            <span>Tạo giọng đọc</span>
+          </>
+        )}
+      </button>
+    </aside>
+  )
+}

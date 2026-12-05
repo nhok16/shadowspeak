@@ -1,0 +1,798 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { AlertCircle, CheckCircle2, RefreshCw, X } from 'lucide-react'
+import {
+  ApiError,
+  apiUrl,
+  createProject,
+  deleteProject,
+  fetchProjectDetail,
+  fetchProjects,
+  fetchVoices,
+  normalizePassage,
+  renameProject,
+  synthesizePassage,
+  synthesizeSingleWord,
+  translateSentences,
+} from './api/client'
+import { ChunkEditorModal } from './components/ChunkEditorModal'
+import { ControlBar } from './components/ControlBar'
+import { ExportVideoModal } from './components/ExportVideoModal'
+import { FinalConsonantPanel } from './components/FinalConsonantPanel'
+import { Header } from './components/Header'
+import { InputPanel, SAMPLE_PASSAGE } from './components/InputPanel'
+import { PracticeToolbar } from './components/PracticeToolbar'
+import { ProjectsSidebar } from './components/ProjectsSidebar'
+import { ShortcutsModal } from './components/ShortcutsModal'
+import { SpeedControl } from './components/SpeedControl'
+import { TeleprompterView } from './components/TeleprompterView'
+import { useAudioSync } from './hooks/useAudioSync'
+import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
+import type {
+  ChunkDisplayStyle,
+  ChunkWaitMode,
+  FinalConsonantMode,
+  IpaDisplayMode,
+  NormalizeResponse,
+  SavedProjectSummary,
+  SynthesizeResponse,
+  SynthesizeWordResponse,
+  VoiceInfo,
+  WordToken,
+} from './types'
+
+const PREFS_KEY = 'shadowspeak_prefs_v1'
+
+function loadSavedPrefs(): Record<string, unknown> {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY)
+    return raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
+}
+
+export default function App() {
+  const initialPrefs = useRef(loadSavedPrefs()).current
+
+  const [darkMode, setDarkMode] = useState(
+    typeof initialPrefs.darkMode === 'boolean' ? initialPrefs.darkMode : true,
+  )
+  const [text, setText] = useState('')
+  const [voices, setVoices] = useState<VoiceInfo[]>([])
+  const [voicesLoading, setVoicesLoading] = useState(true)
+  const [selectedVoice, setSelectedVoice] = useState(
+    typeof initialPrefs.voice === 'string' ? initialPrefs.voice : 'en-US-JennyNeural',
+  )
+  const [rate, setRate] = useState(
+    typeof initialPrefs.rate === 'number' ? initialPrefs.rate : 1.0,
+  )
+
+  // Phase 2 Practice Modes
+  const [ipaMode, setIpaMode] = useState<IpaDisplayMode>(
+    (initialPrefs.ipaMode as IpaDisplayMode) || 'ruby',
+  )
+  const [showWordStress, setShowWordStress] = useState(
+    typeof initialPrefs.showWordStress === 'boolean' ? initialPrefs.showWordStress : true,
+  )
+  const [showSentenceStress, setShowSentenceStress] = useState(
+    typeof initialPrefs.showSentenceStress === 'boolean' ? initialPrefs.showSentenceStress : false,
+  )
+  const [enhanceStress, setEnhanceStress] = useState(false)
+  const [showFinalConsonants, setShowFinalConsonants] = useState(
+    typeof initialPrefs.showFinalConsonants === 'boolean' ? initialPrefs.showFinalConsonants : true,
+  )
+  const [finalConsonantMode, setFinalConsonantMode] = useState<FinalConsonantMode>('off')
+  const [showVietnamese, setShowVietnamese] = useState(false)
+  const [translations, setTranslations] = useState<string[]>([])
+  const [translatedForKey, setTranslatedForKey] = useState<string | null>(null)
+  const [isTranslating, setIsTranslating] = useState(false)
+
+  // Phase 3 Chunking Modes
+  const [chunkMode, setChunkMode] = useState(false)
+  const [chunkDisplayStyle, setChunkDisplayStyle] = useState<ChunkDisplayStyle>('slash')
+  const [chunkPauseMs, setChunkPauseMs] = useState(450)
+  const [customChunkBreaks, setCustomChunkBreaks] = useState<number[] | null>(null)
+  const [chunkEditorOpen, setChunkEditorOpen] = useState(false)
+  const [chunkStepMode, setChunkStepMode] = useState(false)
+  const [chunkWaitMode, setChunkWaitMode] = useState<ChunkWaitMode>('auto')
+
+  // Phase 4 & 5 Modals & Saved Projects
+  const [exportModalOpen, setExportModalOpen] = useState(false)
+  const [projectsOpen, setProjectsOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [projects, setProjects] = useState<SavedProjectSummary[]>([])
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null)
+  const [toastMsg, setToastMsg] = useState<string | null>(null)
+
+  // Single-word slow pronunciation drill state
+  const [activeWordDrill, setActiveWordDrill] = useState<SynthesizeWordResponse | null>(null)
+  const [loadingWord, setLoadingWord] = useState<string | null>(null)
+  const wordAudioRef = useRef<HTMLAudioElement | null>(null)
+
+  const [normPreview, setNormPreview] = useState<NormalizeResponse | null>(null)
+  const [editedNormalized, setEditedNormalized] = useState('')
+  const [isNormalizing, setIsNormalizing] = useState(false)
+  const [isSynthesizing, setIsSynthesizing] = useState(false)
+  const [isUpdatingAudio, setIsUpdatingAudio] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  const [result, setResult] = useState<SynthesizeResponse | null>(null)
+  const [fontSize, setFontSize] = useState(
+    typeof initialPrefs.fontSize === 'number' ? initialPrefs.fontSize : 28,
+  )
+  const [lineHeight, setLineHeight] = useState(
+    typeof initialPrefs.lineHeight === 'number' ? initialPrefs.lineHeight : 1.9,
+  )
+
+  const rateDebounceRef = useRef<number | null>(null)
+  const chunkPauseDebounceRef = useRef<number | null>(null)
+  const synthAbortRef = useRef<AbortController | null>(null)
+  const toastTimerRef = useRef<number | null>(null)
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg)
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2800)
+  }, [])
+
+  // Persist user UI preferences to localStorage
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode)
+    try {
+      localStorage.setItem(
+        PREFS_KEY,
+        JSON.stringify({
+          darkMode,
+          voice: selectedVoice,
+          rate,
+          ipaMode,
+          showWordStress,
+          showSentenceStress,
+          showFinalConsonants,
+          fontSize,
+          lineHeight,
+        }),
+      )
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [
+    darkMode,
+    selectedVoice,
+    rate,
+    ipaMode,
+    showWordStress,
+    showSentenceStress,
+    showFinalConsonants,
+    fontSize,
+    lineHeight,
+  ])
+
+  const loadVoices = useCallback(async () => {
+    setVoicesLoading(true)
+    try {
+      const list = await fetchVoices()
+      setVoices(list)
+      if (list.length > 0 && !list.some((v) => v.id === selectedVoice)) {
+        setSelectedVoice(list[0].id)
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể tải danh sách giọng đọc.')
+    } finally {
+      setVoicesLoading(false)
+    }
+  }, [selectedVoice])
+
+  const refreshProjects = useCallback(async () => {
+    try {
+      const list = await fetchProjects()
+      setProjects(list)
+    } catch {
+      // non-blocking on startup
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadVoices()
+    void refreshProjects()
+  }, [loadVoices, refreshProjects])
+
+  const audioSync = useAudioSync(
+    result?.audio_url ? apiUrl(result.audio_url) : null,
+    result?.words ?? [],
+    result?.sentences ?? [],
+    result?.chunks ?? [],
+    result?.duration_ms ?? 0,
+    chunkStepMode,
+    chunkWaitMode,
+  )
+
+  const handleTextChange = (val: string) => {
+    setText(val)
+    if (normPreview && val.trim() !== normPreview.original_text) {
+      setNormPreview(null)
+      setEditedNormalized('')
+      setCustomChunkBreaks(null)
+    }
+  }
+
+  const handleNormalize = async () => {
+    setErrorMsg(null)
+    setIsNormalizing(true)
+    try {
+      const res = await normalizePassage(text)
+      setNormPreview(res)
+      setEditedNormalized(res.normalized_text)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể chuẩn hoá văn bản.')
+    } finally {
+      setIsNormalizing(false)
+    }
+  }
+
+  const runSynthesize = useCallback(
+    async (overrides?: {
+      rate?: number
+      finalConsonantMode?: FinalConsonantMode
+      enhanceStress?: boolean
+      chunkMode?: boolean
+      chunkPauseMs?: number
+      customChunkBreaks?: number[] | null
+      preserveWordIdx?: number
+      resumePlay?: boolean
+      isAudioUpdate?: boolean
+    }) => {
+      if (!text.trim()) return
+      synthAbortRef.current?.abort()
+      const controller = new AbortController()
+      synthAbortRef.current = controller
+
+      const targetRate = overrides?.rate ?? rate
+      const targetFcMode = overrides?.finalConsonantMode ?? finalConsonantMode
+      const targetEnhanceStress = overrides?.enhanceStress ?? enhanceStress
+      const targetChunkMode = overrides?.chunkMode ?? chunkMode
+      const targetChunkPause = overrides?.chunkPauseMs ?? chunkPauseMs
+      const targetCustomBreaks =
+        overrides && 'customChunkBreaks' in overrides
+          ? overrides.customChunkBreaks
+          : customChunkBreaks
+
+      setErrorMsg(null)
+      if (overrides?.isAudioUpdate) setIsUpdatingAudio(true)
+      else setIsSynthesizing(true)
+
+      try {
+        const res = await synthesizePassage(
+          {
+            text,
+            normalized_text: editedNormalized.trim() || null,
+            voice: selectedVoice,
+            rate: targetRate,
+            final_consonant_mode: targetFcMode,
+            enhance_stress: targetEnhanceStress,
+            chunk_mode: targetChunkMode,
+            chunk_pause_ms: targetChunkPause,
+            custom_chunk_breaks: targetCustomBreaks,
+          },
+          controller.signal,
+        )
+
+        if (overrides?.preserveWordIdx !== undefined && overrides.preserveWordIdx >= 0) {
+          const clampedIdx = Math.min(overrides.preserveWordIdx, Math.max(0, res.words.length - 1))
+          const targetMs = res.words[clampedIdx]?.start_ms ?? 0
+          audioSync.scheduleSwapAtWord(targetMs, Boolean(overrides.resumePlay))
+        }
+
+        if (result && res.original_text !== result.original_text) {
+          setTranslations([])
+          setTranslatedForKey(null)
+        }
+
+        setResult(res)
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return
+        if (err instanceof ApiError || err instanceof Error) {
+          setErrorMsg(err.message)
+        } else {
+          setErrorMsg('Đã xảy ra lỗi khi tạo giọng đọc. Vui lòng thử lại.')
+        }
+      } finally {
+        setIsSynthesizing(false)
+        setIsUpdatingAudio(false)
+      }
+    },
+    [
+      text,
+      editedNormalized,
+      selectedVoice,
+      rate,
+      finalConsonantMode,
+      enhanceStress,
+      chunkMode,
+      chunkPauseMs,
+      customChunkBreaks,
+      audioSync,
+      result,
+    ],
+  )
+
+  const handleRateChange = useCallback(
+    (newRate: number) => {
+      const clamped = Math.max(0.5, Math.min(1.5, Math.round(newRate * 20) / 20))
+      setRate(clamped)
+
+      if (!result) return
+      if (rateDebounceRef.current !== null) {
+        window.clearTimeout(rateDebounceRef.current)
+      }
+      const wordIdx = Math.max(0, audioSync.activeWordRef.current)
+      const wasPlaying = audioSync.isPlaying
+
+      rateDebounceRef.current = window.setTimeout(() => {
+        void runSynthesize({
+          rate: clamped,
+          preserveWordIdx: wordIdx,
+          resumePlay: wasPlaying,
+          isAudioUpdate: true,
+        })
+      }, 250)
+    },
+    [result, audioSync, runSynthesize],
+  )
+
+  const handleFinalConsonantModeChange = (mode: FinalConsonantMode) => {
+    setFinalConsonantMode(mode)
+    if (!result) return
+    const wordIdx = Math.max(0, audioSync.activeWordRef.current)
+    const wasPlaying = audioSync.isPlaying
+    void runSynthesize({
+      finalConsonantMode: mode,
+      preserveWordIdx: wordIdx,
+      resumePlay: wasPlaying,
+      isAudioUpdate: true,
+    })
+  }
+
+  const handleToggleEnhanceStress = () => {
+    const next = !enhanceStress
+    setEnhanceStress(next)
+    if (next && !showSentenceStress) setShowSentenceStress(true)
+    if (!result) return
+    const wordIdx = Math.max(0, audioSync.activeWordRef.current)
+    const wasPlaying = audioSync.isPlaying
+    void runSynthesize({
+      enhanceStress: next,
+      preserveWordIdx: wordIdx,
+      resumePlay: wasPlaying,
+      isAudioUpdate: true,
+    })
+  }
+
+  const handleToggleChunkMode = useCallback(() => {
+    const next = !chunkMode
+    setChunkMode(next)
+    if (!result) return
+    const wordIdx = Math.max(0, audioSync.activeWordRef.current)
+    const wasPlaying = audioSync.isPlaying
+    void runSynthesize({
+      chunkMode: next,
+      preserveWordIdx: wordIdx,
+      resumePlay: wasPlaying,
+      isAudioUpdate: true,
+    })
+  }, [chunkMode, result, audioSync, runSynthesize])
+
+  const handleChunkPauseMsChange = (ms: number) => {
+    setChunkPauseMs(ms)
+    if (!result || !chunkMode) return
+    if (chunkPauseDebounceRef.current !== null) {
+      window.clearTimeout(chunkPauseDebounceRef.current)
+    }
+    const wordIdx = Math.max(0, audioSync.activeWordRef.current)
+    const wasPlaying = audioSync.isPlaying
+    chunkPauseDebounceRef.current = window.setTimeout(() => {
+      void runSynthesize({
+        chunkPauseMs: ms,
+        preserveWordIdx: wordIdx,
+        resumePlay: wasPlaying,
+        isAudioUpdate: true,
+      })
+    }, 300)
+  }
+
+  const handleApplyCustomChunks = (breaks: number[] | null) => {
+    setCustomChunkBreaks(breaks)
+    setChunkEditorOpen(false)
+    if (!result) return
+    void runSynthesize({
+      chunkMode: true,
+      customChunkBreaks: breaks,
+      preserveWordIdx: 0,
+      resumePlay: false,
+      isAudioUpdate: true,
+    })
+  }
+
+  // --- Saved Projects CRUD handlers ---
+
+  const handleSaveProject = async (title: string) => {
+    if (!text.trim()) return
+    try {
+      const saved = await createProject({
+        title,
+        original_text: text,
+        normalized_text: editedNormalized.trim() || result?.normalized_text || text,
+        settings: {
+          voice: selectedVoice,
+          rate,
+          ipaMode,
+          showWordStress,
+          showSentenceStress,
+          enhanceStress,
+          showFinalConsonants,
+          finalConsonantMode,
+          chunkMode,
+          chunkDisplayStyle,
+          chunkPauseMs,
+          customChunkBreaks,
+          fontSize,
+          lineHeight,
+        },
+        result,
+        audio_key: result?.audio_key ?? null,
+      })
+      setActiveProjectId(saved.id)
+      await refreshProjects()
+      showToast(`Đã lưu bài “${saved.title}”!`)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể lưu bài luyện.')
+    }
+  }
+
+  const handleLoadProject = async (id: string) => {
+    try {
+      const proj = await fetchProjectDetail(id)
+      setActiveProjectId(proj.id)
+      setText(proj.original_text)
+      setEditedNormalized(proj.normalized_text)
+      setNormPreview(null)
+
+      const s = proj.settings
+      if (s.voice) setSelectedVoice(s.voice)
+      if (typeof s.rate === 'number') setRate(s.rate)
+      if (s.ipaMode) setIpaMode(s.ipaMode)
+      if (typeof s.showWordStress === 'boolean') setShowWordStress(s.showWordStress)
+      if (typeof s.showSentenceStress === 'boolean') setShowSentenceStress(s.showSentenceStress)
+      if (typeof s.enhanceStress === 'boolean') setEnhanceStress(s.enhanceStress)
+      if (typeof s.showFinalConsonants === 'boolean') setShowFinalConsonants(s.showFinalConsonants)
+      if (s.finalConsonantMode) setFinalConsonantMode(s.finalConsonantMode)
+      if (typeof s.chunkMode === 'boolean') setChunkMode(s.chunkMode)
+      if (s.chunkDisplayStyle) setChunkDisplayStyle(s.chunkDisplayStyle)
+      if (typeof s.chunkPauseMs === 'number') setChunkPauseMs(s.chunkPauseMs)
+      if (s.customChunkBreaks !== undefined) setCustomChunkBreaks(s.customChunkBreaks ?? null)
+      if (typeof s.fontSize === 'number') setFontSize(s.fontSize)
+      if (typeof s.lineHeight === 'number') setLineHeight(s.lineHeight)
+
+      if (proj.result) {
+        setResult(proj.result)
+      }
+      setProjectsOpen(false)
+      showToast(`Đã mở bài “${proj.title}”`)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể tải bài luyện đã lưu.')
+    }
+  }
+
+  const handleRenameProject = async (id: string, title: string) => {
+    try {
+      await renameProject(id, title)
+      await refreshProjects()
+      showToast('Đã đổi tên bài luyện.')
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể đổi tên bài.')
+    }
+  }
+
+  const handleDeleteProject = async (id: string) => {
+    try {
+      await deleteProject(id)
+      if (activeProjectId === id) setActiveProjectId(null)
+      await refreshProjects()
+      showToast('Đã xoá bài luyện.')
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể xoá bài.')
+    }
+  }
+
+  // --- Global Keyboard Shortcuts ---
+  const modalOpen = exportModalOpen || chunkEditorOpen || projectsOpen
+  useKeyboardShortcuts({
+    enabled: !modalOpen,
+    onTogglePlay: audioSync.togglePlay,
+    onPrevSentence: () => audioSync.jumpSentence(-1),
+    onNextSentence: () => audioSync.jumpSentence(1),
+    onSpeedUp: () => handleRateChange(rate + 0.05),
+    onSpeedDown: () => handleRateChange(rate - 0.05),
+    onRepeatSentence: audioSync.replayCurrentSentence,
+    onToggleIpa: () => setIpaMode((m) => (m === 'off' ? 'ruby' : 'off')),
+    onToggleChunk: handleToggleChunkMode,
+    onToggleHelp: () => setShortcutsOpen((o) => !o),
+  })
+
+  // --- Vietnamese Translation ---
+  const fetchTranslationsIfNeeded = useCallback(
+    async (res: SynthesizeResponse) => {
+      if (translatedForKey === res.original_text && translations.length === res.sentences.length) {
+        return
+      }
+      setIsTranslating(true)
+      try {
+        const resp = await translateSentences(res.sentences.map((s) => s.text))
+        setTranslations(resp.translations)
+        setTranslatedForKey(res.original_text)
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Không thể dịch đoạn văn sang tiếng Việt.')
+      } finally {
+        setIsTranslating(false)
+      }
+    },
+    [translatedForKey, translations.length],
+  )
+
+  useEffect(() => {
+    if (showVietnamese && result) {
+      void fetchTranslationsIfNeeded(result)
+    }
+  }, [showVietnamese, result, fetchTranslationsIfNeeded])
+
+  // --- Single-word slow pronunciation drill ---
+  const playWordClip = (url: string) => {
+    if (!wordAudioRef.current) wordAudioRef.current = new Audio()
+    const audio = wordAudioRef.current
+    audio.pause()
+    audio.src = apiUrl(url)
+    void audio.play().catch(() => {})
+  }
+
+  const handleDrillWord = async (rawWord: string) => {
+    const clean = rawWord.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9']+$/g, '') || rawWord
+    setLoadingWord(clean)
+    try {
+      const res = await synthesizeSingleWord(clean, selectedVoice)
+      setActiveWordDrill(res)
+      playWordClip(res.audio_url)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : `Không thể phát âm riêng từ "${clean}".`)
+    } finally {
+      setLoadingWord(null)
+    }
+  }
+
+  const handleSpeakWordToken = (word: WordToken) => {
+    void handleDrillWord(word.display)
+  }
+
+  const waitingChunk =
+    result && audioSync.waitingChunkIndex !== null
+      ? result.chunks[audioSync.waitingChunkIndex] ?? null
+      : null
+
+  return (
+    <div className="flex min-h-screen flex-col">
+      <Header
+        darkMode={darkMode}
+        savedCount={projects.length}
+        canExport={Boolean(result)}
+        canSave={Boolean(text.trim())}
+        onToggleTheme={() => setDarkMode((d) => !d)}
+        onOpenProjects={() => setProjectsOpen(true)}
+        onQuickSave={() => void handleSaveProject('')}
+        onOpenExport={() => setExportModalOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+      />
+
+      <audio ref={audioSync.audioRef} src={result?.audio_url ? apiUrl(result.audio_url) : undefined} preload="auto" />
+
+      {/* Toast Notification */}
+      {toastMsg && (
+        <div className="fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xl">
+          <CheckCircle2 className="h-4 w-4" />
+          <span>{toastMsg}</span>
+        </div>
+      )}
+
+      <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-4 p-4 sm:p-6">
+        {errorMsg && (
+          <div
+            role="alert"
+            className="flex items-start justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-200"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
+              <span>{errorMsg}</span>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {text.trim() && (
+                <button
+                  type="button"
+                  onClick={() => void runSynthesize()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-rose-500"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  <span>Thử lại</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setErrorMsg(null)}
+                aria-label="Đóng thông báo lỗi"
+                className="rounded-md p-1 hover:bg-rose-500/20"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="grid flex-1 grid-cols-1 items-start gap-5 lg:grid-cols-[400px_1fr]">
+          <InputPanel
+            text={text}
+            onTextChange={handleTextChange}
+            voices={voices}
+            voicesLoading={voicesLoading}
+            selectedVoice={selectedVoice}
+            onSelectVoice={setSelectedVoice}
+            normPreview={normPreview}
+            editedNormalized={editedNormalized}
+            onEditedNormalizedChange={setEditedNormalized}
+            isNormalizing={isNormalizing}
+            isSynthesizing={isSynthesizing}
+            onNormalize={() => void handleNormalize()}
+            onSynthesize={() => void runSynthesize()}
+          />
+
+          <section className="flex flex-col gap-3">
+            <div className="rounded-2xl border border-slate-200/90 bg-white px-4 py-3 shadow-sm dark:border-slate-800/90 dark:bg-[#121826]">
+              <SpeedControl
+                rate={rate}
+                onChange={handleRateChange}
+                isSwitchingRate={isUpdatingAudio}
+              />
+            </div>
+
+            <PracticeToolbar
+              ipaMode={ipaMode}
+              onIpaModeChange={setIpaMode}
+              showWordStress={showWordStress}
+              onToggleWordStress={() => setShowWordStress((v) => !v)}
+              showSentenceStress={showSentenceStress}
+              onToggleSentenceStress={() => setShowSentenceStress((v) => !v)}
+              enhanceStress={enhanceStress}
+              onToggleEnhanceStress={handleToggleEnhanceStress}
+              showFinalConsonants={showFinalConsonants}
+              onToggleFinalConsonants={() => setShowFinalConsonants((v) => !v)}
+              finalConsonantMode={finalConsonantMode}
+              onFinalConsonantModeChange={handleFinalConsonantModeChange}
+              chunkMode={chunkMode}
+              onToggleChunkMode={handleToggleChunkMode}
+              chunkDisplayStyle={chunkDisplayStyle}
+              onChunkDisplayStyleChange={setChunkDisplayStyle}
+              chunkPauseMs={chunkPauseMs}
+              onChunkPauseMsChange={handleChunkPauseMsChange}
+              canEditChunks={Boolean(result)}
+              onOpenChunkEditor={() => setChunkEditorOpen(true)}
+              showVietnamese={showVietnamese}
+              isTranslating={isTranslating}
+              onToggleVietnamese={() => setShowVietnamese((v) => !v)}
+            />
+
+            <TeleprompterView
+              result={result}
+              activeWordIndex={audioSync.activeWordIndex}
+              waitingChunkIndex={audioSync.waitingChunkIndex}
+              isPlaying={audioSync.isPlaying}
+              fontSize={fontSize}
+              lineHeight={lineHeight}
+              ipaMode={ipaMode}
+              showWordStress={showWordStress}
+              showSentenceStress={showSentenceStress}
+              showFinalConsonants={showFinalConsonants}
+              chunkMode={chunkMode}
+              chunkDisplayStyle={chunkDisplayStyle}
+              showVietnamese={showVietnamese}
+              translations={translations}
+              isTranslating={isTranslating}
+              onFontSizeChange={setFontSize}
+              onLineHeightChange={setLineHeight}
+              onWordClick={(idx) => audioSync.seekToWord(idx, true)}
+              onSpeakWord={handleSpeakWordToken}
+              onLoadSample={() => handleTextChange(SAMPLE_PASSAGE)}
+            />
+
+            <ControlBar
+              disabled={!result}
+              isPlaying={audioSync.isPlaying}
+              currentTimeMs={audioSync.currentTimeMs}
+              durationMs={audioSync.durationMs}
+              activeSentenceIndex={audioSync.activeSentenceIndex}
+              totalSentences={result?.sentences.length ?? 0}
+              loopSentence={audioSync.loopSentence}
+              chunkStepMode={chunkStepMode}
+              chunkWaitMode={chunkWaitMode}
+              waitingChunk={waitingChunk}
+              waitRemainingMs={audioSync.waitRemainingMs}
+              waitTotalMs={audioSync.waitTotalMs}
+              onTogglePlay={audioSync.togglePlay}
+              onSeekMs={(ms) => audioSync.seekToMs(ms)}
+              onPrevSentence={() => audioSync.jumpSentence(-1)}
+              onNextSentence={() => audioSync.jumpSentence(1)}
+              onReplaySentence={audioSync.replayCurrentSentence}
+              onToggleLoopSentence={audioSync.toggleLoopSentence}
+              onToggleChunkStepMode={() => {
+                setChunkStepMode((v) => {
+                  const next = !v
+                  if (next && !chunkMode) setChunkMode(true)
+                  return next
+                })
+              }}
+              onChunkWaitModeChange={setChunkWaitMode}
+              onAdvanceChunkWait={audioSync.advanceFromChunkWait}
+              onReplayWaitingChunk={audioSync.replayWaitingChunk}
+            />
+
+            {result && (
+              <FinalConsonantPanel
+                items={result.final_consonant_summary}
+                activeWordDrill={activeWordDrill}
+                loadingWord={loadingWord}
+                onDrillWord={(w) => void handleDrillWord(w)}
+                onCloseDrill={() => setActiveWordDrill(null)}
+                onReplayDrill={() => activeWordDrill && playWordClip(activeWordDrill.audio_url)}
+              />
+            )}
+          </section>
+        </div>
+      </main>
+
+      {chunkEditorOpen && result && (
+        <ChunkEditorModal
+          words={result.words}
+          chunks={result.chunks}
+          onClose={() => setChunkEditorOpen(false)}
+          onApply={handleApplyCustomChunks}
+        />
+      )}
+
+      {exportModalOpen && result && (
+        <ExportVideoModal
+          result={result}
+          editedNormalized={editedNormalized}
+          customChunkBreaks={customChunkBreaks}
+          finalConsonantMode={finalConsonantMode}
+          enhanceStress={enhanceStress}
+          chunkMode={chunkMode}
+          chunkPauseMs={chunkPauseMs}
+          chunkDisplayStyle={chunkDisplayStyle}
+          showIpa={ipaMode !== 'off'}
+          showFinalConsonants={showFinalConsonants}
+          showSentenceStress={showSentenceStress}
+          onClose={() => setExportModalOpen(false)}
+        />
+      )}
+
+      <ProjectsSidebar
+        open={projectsOpen}
+        projects={projects}
+        activeProjectId={activeProjectId}
+        canSaveCurrent={Boolean(text.trim())}
+        onClose={() => setProjectsOpen(false)}
+        onSaveCurrent={handleSaveProject}
+        onLoadProject={handleLoadProject}
+        onRenameProject={handleRenameProject}
+        onDeleteProject={handleDeleteProject}
+      />
+
+      {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
+    </div>
+  )
+}
