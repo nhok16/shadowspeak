@@ -1,11 +1,15 @@
 import { Film, FolderOpen, Keyboard, Moon, Save, Sun, Waves } from 'lucide-react'
+import { BackgroundPicker } from './BackgroundPicker'
+import type { BackgroundPresetId } from '../types'
 
 interface HeaderProps {
   darkMode: boolean
+  backgroundId: BackgroundPresetId
   savedCount: number
   canExport: boolean
   canSave: boolean
   onToggleTheme: () => void
+  onBackgroundChange: (id: BackgroundPresetId) => void
   onOpenProjects: () => void
   onQuickSave: () => void
   onOpenExport: () => void
@@ -14,10 +18,12 @@ interface HeaderProps {
 
 export function Header({
   darkMode,
+  backgroundId,
   savedCount,
   canExport,
   canSave,
   onToggleTheme,
+  onBackgroundChange,
   onOpenProjects,
   onQuickSave,
   onOpenExport,
@@ -91,10 +97,12 @@ export function Header({
             onClick={onOpenShortcuts}
             title="Xem phím tắt (?)"
             aria-label="Xem phím tắt"
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100/70 p-1.5 text-slate-700 transition hover:bg-slate-200/70 dark:border-slate-700/80 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-slate-700"
+            className="hidden items-center gap-1 rounded-lg border border-slate-200 bg-slate-100/70 p-1.5 text-slate-700 transition hover:bg-slate-200/70 dark:border-slate-700/80 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-slate-700 sm:inline-flex"
           >
             <Keyboard className="h-4 w-4" />
           </button>
+
+          <BackgroundPicker value={backgroundId} onChange={onBackgroundChange} />
 
           <button
             type="button"

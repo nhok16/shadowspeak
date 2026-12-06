@@ -14,6 +14,7 @@ import { WordTokenSpan } from './WordTokenSpan'
 interface TeleprompterViewProps {
   result: SynthesizeResponse | null
   activeWordIndex: number
+  selectedWordIndex?: number | null
   waitingChunkIndex: number | null
   isPlaying: boolean
   fontSize: number
@@ -59,6 +60,7 @@ function groupWordsByChunk(words: WordToken[]): { chunkIndex: number; words: Wor
 export const TeleprompterView = memo(function TeleprompterView({
   result,
   activeWordIndex,
+  selectedWordIndex = null,
   waitingChunkIndex,
   isPlaying,
   fontSize,
@@ -188,6 +190,7 @@ export const TeleprompterView = memo(function TeleprompterView({
           word={word}
           isActive={word.index === activeWordIndex}
           isPast={activeWordIndex >= 0 && word.index < activeWordIndex}
+          isSelected={word.index === selectedWordIndex}
           ipaMode={ipaMode}
           showWordStress={showWordStress}
           showSentenceStress={showSentenceStress}
@@ -227,6 +230,7 @@ export const TeleprompterView = memo(function TeleprompterView({
                   word={word}
                   isActive={word.index === activeWordIndex}
                   isPast={activeWordIndex >= 0 && word.index < activeWordIndex}
+                  isSelected={word.index === selectedWordIndex}
                   ipaMode={ipaMode}
                   showWordStress={showWordStress}
                   showSentenceStress={showSentenceStress}
@@ -253,7 +257,7 @@ export const TeleprompterView = memo(function TeleprompterView({
 
   if (!result) {
     return (
-      <div className="flex min-h-[400px] flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white/60 p-8 text-center dark:border-slate-800 dark:bg-[#121826]/60">
+      <div className="flex min-h-[400px] flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white/85 p-8 text-center backdrop-blur-sm dark:border-slate-800 dark:bg-[#121826]/85">
         <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-500/10 text-indigo-500 dark:bg-indigo-400/15 dark:text-indigo-300">
           <Radio className="h-7 w-7" />
         </div>
@@ -287,7 +291,7 @@ export const TeleprompterView = memo(function TeleprompterView({
   const useSentenceBlocks = ipaMode === 'sentence' || showVietnamese
 
   return (
-    <div className="relative flex min-h-[420px] flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm dark:border-slate-800/90 dark:bg-[#121826]">
+    <div className="relative flex min-h-[420px] flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white/92 shadow-sm backdrop-blur-sm dark:border-slate-800/90 dark:bg-[#121826]/92">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-4 py-2.5 text-xs dark:border-slate-800/80">
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 font-medium text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300">

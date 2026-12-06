@@ -17,6 +17,7 @@ import {
   startExportVideo,
   uploadVideoAsset,
 } from '../api/client'
+import { BACKGROUND_PRESETS } from '../data/backgrounds'
 import { useModalDismiss } from '../hooks/useModalDismiss'
 import type {
   AspectRatio,
@@ -24,6 +25,7 @@ import type {
   ExportJobStatus,
   FinalConsonantMode,
   SynthesizeResponse,
+  VideoBgPreset,
   VideoQuality,
   VideoTheme,
 } from '../types'
@@ -40,6 +42,7 @@ interface ExportVideoModalProps {
   showIpa: boolean
   showFinalConsonants: boolean
   showSentenceStress: boolean
+  defaultBgPreset?: VideoBgPreset | null
   onClose: () => void
 }
 
@@ -62,12 +65,14 @@ export function ExportVideoModal({
   showIpa,
   showFinalConsonants,
   showSentenceStress,
+  defaultBgPreset = null,
   onClose,
 }: ExportVideoModalProps) {
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('16:9')
   const [quality, setQuality] = useState<VideoQuality>('720p')
   const [theme, setTheme] = useState<VideoTheme>('midnight')
   const [title, setTitle] = useState('ShadowSpeak · Luyện Nói Tiếng Anh')
+  const [bgPreset, setBgPreset] = useState<VideoBgPreset | null>(defaultBgPreset)
   const [useCustomColor, setUseCustomColor] = useState(false)
   const [bgColor, setBgColor] = useState('#0B0F19')
   const [bgImageId, setBgImageId] = useState<string | null>(null)
@@ -135,6 +140,7 @@ export function ExportVideoModal({
       if (kind === 'bg') {
         setBgImageId(res.asset_id)
         setBgImageName(res.filename)
+        setBgPreset(null)
       } else {
         setLogoImageId(res.asset_id)
         setLogoImageName(res.filename)
@@ -164,6 +170,7 @@ export function ExportVideoModal({
         quality,
         theme,
         bg_color: useCustomColor ? bgColor : null,
+        bg_preset: bgImageId || useCustomColor ? null : bgPreset,
         bg_image_id: bgImageId,
         logo_image_id: logoImageId,
         title: title.trim() || 'ShadowSpeak',
@@ -350,6 +357,52 @@ export function ExportVideoModal({
               />
             </div>
 
+            <div>
+              <p className="mb-1.5 font-semibold text-slate-700 dark:text-slate-200">
+                Hình nền dịu dàng có sẵn
+              </p>
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+                {BACKGROUND_PRESETS.map((preset) => {
+                  const presetVal: VideoBgPreset | null = preset.id === 'none' ? null : preset.id
+                  const active = !bgImageId && !useCustomColor && bgPreset === presetVal
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={isExporting}
+                      onClick={() => {
+                        setBgPreset(presetVal)
+                        if (presetVal) {
+                          setBgImageId(null)
+                          setBgImageName(null)
+                          setUseCustomColor(false)
+                        }
+                      }}
+                      className={`group overflow-hidden rounded-lg border text-left transition ${
+                        active
+                          ? 'border-indigo-500 ring-2 ring-indigo-500/35'
+                          : 'border-slate-200 hover:border-indigo-400/70 dark:border-slate-700'
+                      }`}
+                    >
+                      <div className={`h-9 w-full bg-gradient-to-br ${preset.swatchGradient}`}>
+                        {preset.imageUrl && (
+                          <img
+                            src={preset.imageUrl}
+                            alt={preset.label}
+                            loading="lazy"
+                            className="h-full w-full object-cover"
+                          />
+                        )}
+                      </div>
+                      <div className="truncate bg-white px-1.5 py-1 text-[10px] font-medium text-slate-700 dark:bg-[#121826] dark:text-slate-200">
+                        {preset.label}
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center gap-3">
               <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
                 {uploading === 'bg' ? (
@@ -385,7 +438,11 @@ export function ExportVideoModal({
                 <input
                   type="checkbox"
                   checked={useCustomColor}
-                  onChange={(e) => setUseCustomColor(e.target.checked)}
+                  onChange={(e) => {
+                    const checked = e.target.checked
+                    setUseCustomColor(checked)
+                    if (checked) setBgPreset(null)
+                  }}
                   className="accent-indigo-500"
                 />
                 <span>Màu nền riêng:</span>

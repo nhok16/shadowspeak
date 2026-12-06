@@ -134,3 +134,37 @@ def test_abbreviations_and_time_letter_ipa() -> None:
 
     ipa_uk, _, _ = analyze_word_phonetics("U.K.", "U K")
     assert ipa_uk == "/juː keɪ/"
+
+
+def test_score_single_word_pronunciation_accuracy_and_diagnostics() -> None:
+    from app.services.phonetics import score_single_word_pronunciation
+
+    # Exact match -> 100%
+    exact = score_single_word_pronunciation("worked", ["worked"])
+    assert exact["score"] == 100
+    assert exact["passed"] is True
+    assert exact["best_spoken"] == "worked"
+    assert exact["issues_vi"] == []
+
+    # Homophone match -> 100%
+    homophone = score_single_word_pronunciation("two", ["to"])
+    assert homophone["score"] == 100
+    assert homophone["passed"] is True
+
+    # Dropped final consonant: worked -> work (missing /t/)
+    dropped_ed = score_single_word_pronunciation("worked", ["work"])
+    assert dropped_ed["score"] < 85
+    assert dropped_ed["passed"] is False
+    assert any("/t/" in issue for issue in dropped_ed["issues_vi"])
+
+    # Dropped final /s/ in consonant cluster: asks -> ask
+    dropped_s = score_single_word_pronunciation("asks", ["ask"])
+    assert dropped_s["score"] < 85
+    assert dropped_s["passed"] is False
+    assert any("/s/" in issue for issue in dropped_s["issues_vi"])
+
+    # Empty candidates -> score 0 with friendly prompt
+    empty = score_single_word_pronunciation("important", [])
+    assert empty["score"] == 0
+    assert empty["passed"] is False
+    assert len(empty["issues_vi"]) >= 1

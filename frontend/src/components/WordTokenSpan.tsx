@@ -55,6 +55,7 @@ interface WordTokenSpanProps {
   word: WordToken
   isActive: boolean
   isPast: boolean
+  isSelected?: boolean
   ipaMode: IpaDisplayMode
   showWordStress: boolean
   showSentenceStress: boolean
@@ -68,6 +69,7 @@ export const WordTokenSpan = memo(function WordTokenSpan({
   word,
   isActive,
   isPast,
+  isSelected = false,
   ipaMode,
   showWordStress,
   showSentenceStress,
@@ -131,10 +133,15 @@ export const WordTokenSpan = memo(function WordTokenSpan({
     `${(word.start_ms / 1000).toFixed(2)}s`,
     word.ipa ?? '',
     fc ? `Âm cuối: ${fc.cluster_ipa ?? fc.ipa}` : '',
-    'Bấm để nhảy tới · Bấm icon loa để nghe chậm',
+    'Bấm để nghe & chấm phát âm từ này · Bấm icon loa để nghe chậm 0.65x',
   ]
     .filter(Boolean)
     .join(' · ')
+
+  const selectedRingClass =
+    isSelected && !isActive
+      ? 'ring-2 ring-indigo-500/75 bg-indigo-500/12 dark:ring-indigo-400/80 dark:bg-indigo-400/20'
+      : ''
 
   return (
     <span className="group/word relative inline-flex flex-col items-center align-baseline">
@@ -144,7 +151,7 @@ export const WordTokenSpan = memo(function WordTokenSpan({
         onClick={() => onWordClick(word.index)}
         title={tooltip}
         aria-label={word.display}
-        className={`relative inline-flex cursor-pointer items-baseline rounded-lg px-1 py-0.5 transition-colors duration-100 ${containerStateClass} ${sentenceStressClass}`}
+        className={`relative inline-flex cursor-pointer items-baseline rounded-lg px-1 py-0.5 transition-colors duration-100 ${containerStateClass} ${selectedRingClass} ${sentenceStressClass}`}
       >
         <span aria-hidden="true">
           {segments.map((seg, idx) => {

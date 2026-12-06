@@ -76,7 +76,7 @@ export const PracticeToolbar = memo(function PracticeToolbar({
   onToggleVietnamese,
 }: PracticeToolbarProps) {
   return (
-    <div className="space-y-2.5 rounded-2xl border border-slate-200/90 bg-white px-4 py-3 text-xs shadow-sm dark:border-slate-800/90 dark:bg-[#121826]">
+    <div className="space-y-2.5 rounded-2xl border border-slate-200/90 bg-white/92 px-4 py-3 text-xs shadow-sm backdrop-blur-sm dark:border-slate-800/90 dark:bg-[#121826]/92">
       {/* Row 1: IPA, Stress, Translation */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="flex items-center gap-1.5">

@@ -73,11 +73,17 @@ export const InputPanel = memo(function InputPanel({
 }: InputPanelProps) {
   const [previewingVoice, setPreviewingVoice] = useState<string | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
+  const [voiceFilter, setVoiceFilter] = useState<'all' | 'female' | 'male'>('all')
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [normExpanded, setNormExpanded] = useState(true)
   const previewAudioRef = useRef<HTMLAudioElement | null>(null)
   const previewReqIdRef = useRef(0)
   const libraryRef = useRef<HTMLDivElement | null>(null)
+
+  const femaleCount = voices.filter((v) => v.gender === 'female').length
+  const maleCount = voices.filter((v) => v.gender === 'male').length
+  const filteredVoices =
+    voiceFilter === 'all' ? voices : voices.filter((v) => v.gender === voiceFilter)
 
   const charCount = text.length
   const isOverLimit = charCount > MAX_CHARS
@@ -166,7 +172,7 @@ export const InputPanel = memo(function InputPanel({
   const changedSpans = normPreview?.spans.filter((s) => s.changed) ?? []
 
   return (
-    <aside className="flex flex-col gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm dark:border-slate-800/90 dark:bg-[#121826]">
+    <aside className="flex flex-col gap-4 rounded-2xl border border-slate-200/90 bg-white/92 p-4 shadow-sm backdrop-blur-sm dark:border-slate-800/90 dark:bg-[#121826]/92">
       {/* Passage Input */}
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
@@ -336,7 +342,7 @@ export const InputPanel = memo(function InputPanel({
 
       {/* Voice Selector */}
       <div className="flex flex-col gap-2">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             Chọn giọng đọc Neural
           </span>
@@ -344,6 +350,31 @@ export const InputPanel = memo(function InputPanel({
             US &amp; UK · Nghe thử miễn phí
           </span>
         </div>
+
+        {!voicesLoading && voices.length > 0 && (
+          <div className="inline-flex w-fit items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-[11px] dark:bg-slate-800/80">
+            {(
+              [
+                ['all', `Tất cả (${voices.length})`],
+                ['female', `Nữ (${femaleCount})`],
+                ['male', `Nam (${maleCount})`],
+              ] as ['all' | 'female' | 'male', string][]
+            ).map(([val, lbl]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => setVoiceFilter(val)}
+                className={`rounded-md px-2.5 py-1 font-medium transition ${
+                  voiceFilter === val
+                    ? 'bg-white text-indigo-600 shadow-xs dark:bg-slate-700 dark:text-indigo-300'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        )}
 
         {voicesLoading ? (
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1">
@@ -355,8 +386,8 @@ export const InputPanel = memo(function InputPanel({
             ))}
           </div>
         ) : (
-          <div className="grid max-h-60 grid-cols-1 gap-1.5 overflow-y-auto pr-1">
-            {voices.map((v) => {
+          <div className="grid max-h-64 grid-cols-1 gap-1.5 overflow-y-auto pr-1">
+            {filteredVoices.map((v) => {
               const selected = v.id === selectedVoice
               const playingPreview = previewingVoice === v.id
               return (
@@ -377,13 +408,18 @@ export const InputPanel = memo(function InputPanel({
                     }}
                     className="min-w-0 flex-1 cursor-pointer text-left focus:outline-none"
                   >
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-slate-700 dark:bg-slate-700/80 dark:text-slate-200">
                         {v.accent}
                       </span>
                       <span className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
                         {v.name}
                       </span>
+                      {v.tag_vi && (
+                        <span className="rounded-full bg-pink-500/15 px-1.5 py-0.2 text-[10px] font-semibold text-pink-700 dark:bg-pink-400/15 dark:text-pink-300">
+                          {v.tag_vi}
+                        </span>
+                      )}
                     </div>
                     <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
                       {v.description_vi}

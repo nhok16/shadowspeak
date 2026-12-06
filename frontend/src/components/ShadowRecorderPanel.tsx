@@ -41,6 +41,8 @@ function normalizeToken(w: string): string {
 interface ShadowRecorderPanelProps {
   targetLabel: string
   targetText: string
+  masteredWords?: Set<string>
+  onPracticeWord?: (word: string) => void
   onPlayReference: () => void
   onPauseMainAudio?: () => void
 }
@@ -48,6 +50,8 @@ interface ShadowRecorderPanelProps {
 export const ShadowRecorderPanel = memo(function ShadowRecorderPanel({
   targetLabel,
   targetText,
+  masteredWords,
+  onPracticeWord,
   onPlayReference,
   onPauseMainAudio,
 }: ShadowRecorderPanelProps) {
@@ -239,12 +243,15 @@ export const ShadowRecorderPanel = memo(function ShadowRecorderPanel({
       .map(normalizeToken)
       .filter(Boolean),
   )
-  const matchedCount = targetWords.filter((w) => spokenSet.has(normalizeToken(w))).length
+  const matchedCount = targetWords.filter((w) => {
+    const norm = normalizeToken(w)
+    return spokenSet.has(norm) || Boolean(masteredWords?.has(norm))
+  }).length
   const matchPercent =
     transcript && targetWords.length > 0 ? Math.round((matchedCount / targetWords.length) * 100) : null
 
   return (
-    <div className="min-w-0 space-y-3 overflow-hidden rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm dark:border-slate-800/90 dark:bg-[#121826]">
+    <div className="min-w-0 space-y-3 overflow-hidden rounded-2xl border border-slate-200/90 bg-white/92 p-4 shadow-sm backdrop-blur-sm dark:border-slate-800/90 dark:bg-[#121826]/92">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-500/15 text-rose-600 dark:text-rose-400">
@@ -352,25 +359,46 @@ export const ShadowRecorderPanel = memo(function ShadowRecorderPanel({
               </span>
             )}
           </div>
-          <p className="flex flex-wrap gap-x-1.5 gap-y-1 break-words text-sm leading-relaxed">
+          <div className="flex flex-wrap gap-x-1.5 gap-y-1.5 break-words text-sm leading-relaxed">
             {targetWords.map((w, idx) => {
-              const matched = transcript ? spokenSet.has(normalizeToken(w)) : null
+              const norm = normalizeToken(w)
+              const isMastered = Boolean(norm && masteredWords?.has(norm))
+              const matched = isMastered
+                ? true
+                : transcript
+                  ? spokenSet.has(norm)
+                  : null
               return (
-                <span
+                <button
                   key={idx}
-                  className={
-                    matched === true
-                      ? 'rounded bg-emerald-500/15 px-1 font-semibold text-emerald-700 dark:text-emerald-300'
-                      : matched === false
-                        ? 'rounded bg-rose-500/15 px-1 text-rose-700 dark:text-rose-300'
-                        : 'text-slate-800 dark:text-slate-200'
+                  type="button"
+                  onClick={() => onPracticeWord?.(w)}
+                  title={
+                    matched === false
+                      ? `Từ "${w}" chưa khớp — bấm để luyện & chấm phát âm riêng từ này`
+                      : `Bấm để nghe & chấm phát âm riêng từ "${w}"`
                   }
+                  className={`inline-flex cursor-pointer items-center gap-0.5 rounded px-1 py-0.5 transition focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${
+                    matched === true
+                      ? 'bg-emerald-500/15 font-semibold text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300'
+                      : matched === false
+                        ? 'bg-rose-500/15 font-semibold text-rose-700 underline decoration-rose-400/70 decoration-dotted underline-offset-4 hover:bg-rose-500/25 dark:text-rose-300'
+                        : 'text-slate-800 hover:bg-indigo-500/10 hover:text-indigo-700 dark:text-slate-200 dark:hover:text-indigo-300'
+                  }`}
                 >
-                  {w}
-                </span>
+                  <span>{w}</span>
+                  {isMastered && (
+                    <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">✓</span>
+                  )}
+                </button>
               )
             })}
-          </p>
+          </div>
+          {onPracticeWord && (
+            <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              Mẹo: Bấm vào bất kỳ từ nào{transcript ? ' (nhất là từ đỏ)' : ''} để mở thẻ nghe &amp; chấm phát âm riêng từng từ.
+            </p>
+          )}
 
           {transcript && (
             <div className="mt-2 flex items-start justify-between gap-3 border-t border-slate-200/70 pt-2 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">

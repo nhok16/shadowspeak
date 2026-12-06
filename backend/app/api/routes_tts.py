@@ -14,6 +14,8 @@ from app.models.schemas import (
     FinalConsonantMode,
     NormalizeRequest,
     NormalizeResponse,
+    ScoreWordRequest,
+    ScoreWordResponse,
     SentenceInfo,
     SynthesizeRequest,
     SynthesizeResponse,
@@ -35,7 +37,11 @@ from app.services.audio_utils import (
 from app.services.chunker import assign_chunks_to_words, normalize_custom_chunk_breaks
 from app.services.nlp_analyzer import tag_sentence_stress
 from app.services.normalizer import normalize_text, reconcile_edited_normalization
-from app.services.phonetics import analyze_word_phonetics, enrich_words_with_phonetics
+from app.services.phonetics import (
+    analyze_word_phonetics,
+    enrich_words_with_phonetics,
+    score_single_word_pronunciation,
+)
 from app.services.translator import TranslationError, translate_sentences_en_to_vi
 from app.services.tts_base import (
     RawSynthesisResult,
@@ -389,14 +395,17 @@ async def synthesize_word_endpoint(req: SynthesizeWordRequest) -> SynthesizeWord
 
     norm_word = normalize_text(clean_word).normalized_text
     ipa, stressed_span, fc = analyze_word_phonetics(clean_word, norm_word)
+    target_rate = round(req.rate, 2)
 
-    word_key = _compute_cache_key({"word": norm_word.lower(), "voice": req.voice, "provider": req.provider})
+    word_key = _compute_cache_key(
+        {"word": norm_word.lower(), "voice": req.voice, "rate": target_rate, "provider": req.provider}
+    )
     filename = f"w_{word_key}.mp3"
     out_path = WORD_AUDIO_DIR / filename
 
     if not out_path.exists() or out_path.stat().st_size == 0:
         try:
-            await tts.synthesize(text=norm_word, voice=req.voice, rate=0.65, output_path=out_path)
+            await tts.synthesize(text=norm_word, voice=req.voice, rate=target_rate, output_path=out_path)
         except TTSNetworkError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         except TTSError as exc:
@@ -405,11 +414,21 @@ async def synthesize_word_endpoint(req: SynthesizeWordRequest) -> SynthesizeWord
     return SynthesizeWordResponse(
         word=clean_word,
         audio_url=f"/api/media/words/{filename}",
+        rate=target_rate,
         ipa=ipa,
         stressed_span=stressed_span,
         final_consonant=fc,
         tip_vi=fc.tip_vi if fc else None,
     )
+
+
+@router.post("/score-word", response_model=ScoreWordResponse)
+async def score_word_endpoint(req: ScoreWordRequest) -> ScoreWordResponse:
+    clean_target = req.target_word.strip()
+    if not clean_target:
+        raise HTTPException(status_code=400, detail="Từ mục tiêu không được để trống.")
+    result = score_single_word_pronunciation(clean_target, req.spoken_candidates)
+    return ScoreWordResponse(**result)
 
 
 @router.post("/translate", response_model=TranslateResponse)

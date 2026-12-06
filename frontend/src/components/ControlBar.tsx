@@ -71,7 +71,7 @@ export function ControlBar({
   const waitProgress = waitTotalMs > 0 ? Math.max(0, Math.min(100, (waitRemainingMs / waitTotalMs) * 100)) : 0
 
   return (
-    <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white px-4 py-3 shadow-sm dark:border-slate-800/90 dark:bg-[#121826]">
+    <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white/92 px-4 py-3 shadow-sm backdrop-blur-sm dark:border-slate-800/90 dark:bg-[#121826]/92">
       {/* Active Chunk-by-Chunk Shadowing Banner */}
       {waitingChunk && (
         <div className="rounded-xl border border-sky-500/50 bg-sky-500/10 p-3 dark:bg-sky-500/15">

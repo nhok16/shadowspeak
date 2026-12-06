@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import re
 from functools import lru_cache
-from typing import Any
+from typing import Any, Sequence
 
 from app.models.schemas import (
     FinalConsonantCategory,
@@ -694,3 +694,234 @@ def build_final_consonant_summary(words: list[WordToken]) -> list[FinalConsonant
         return (-score, -item.occurrences, item.word.lower())
 
     return sorted(grouped.values(), key=_priority)
+
+
+def _levenshtein_seq(a: Sequence[str], b: Sequence[str]) -> int:
+    if a == b:
+        return 0
+    la, lb = len(a), len(b)
+    if la == 0:
+        return lb
+    if lb == 0:
+        return la
+    prev = list(range(lb + 1))
+    for i in range(1, la + 1):
+        curr = [i] + [0] * lb
+        ai = a[i - 1]
+        for j in range(1, lb + 1):
+            cost = 0 if ai == b[j - 1] else 1
+            curr[j] = min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+        prev = curr
+    return prev[lb]
+
+
+def _extract_coda_phones(phones: tuple[str, ...] | list[str]) -> list[str]:
+    coda: list[str] = []
+    for p in reversed(phones):
+        if _is_vowel(p):
+            break
+        coda.append(_strip_stress(p))
+    coda.reverse()
+    return coda
+
+
+_VOICING_PAIRS: dict[str, str] = {
+    "S": "Z", "Z": "S",
+    "T": "D", "D": "T",
+    "P": "B", "B": "P",
+    "K": "G", "G": "K",
+    "F": "V", "V": "F",
+    "TH": "DH", "DH": "TH",
+    "CH": "JH", "JH": "CH",
+}
+
+
+def _word_arpabet_for_scoring(text: str) -> tuple[str, ...]:
+    tokens = _RE_ALPHA_WORD.findall(text)
+    if not tokens:
+        return ()
+    combined: list[str] = []
+    for tok in tokens:
+        if len(tokens) > 1 and len(tok) == 1 and tok.isupper() and tok in _LETTER_NAME_ARPABET:
+            combined.extend(_LETTER_NAME_ARPABET[tok])
+        else:
+            combined.extend(lookup_arpabet(tok))
+    return tuple(combined)
+
+
+def score_single_word_pronunciation(
+    target_word: str,
+    spoken_candidates: list[str],
+) -> dict[str, Any]:
+    """
+    Score a learner's spoken pronunciation of a single target English word against
+    SpeechRecognition top-N candidates using ARPAbet phoneme similarity and
+    Vietnamese-specific final-consonant / cluster / vowel diagnostics.
+    """
+    from app.services.normalizer import normalize_text
+
+    clean_target = target_word.strip()
+    norm_target = normalize_text(clean_target).normalized_text if clean_target else ""
+    target_ipa, _, target_fc = analyze_word_phonetics(clean_target, norm_target)
+    target_phones = _word_arpabet_for_scoring(norm_target or clean_target)
+    target_stripped = [_strip_stress(p) for p in target_phones]
+    target_alpha = re.sub(r"[^a-z0-9']", "", (norm_target or clean_target).lower())
+
+    # Collect deduplicated candidate strings (both full phrase and individual words)
+    expanded: list[str] = []
+    seen_cand: set[str] = set()
+    for raw in spoken_candidates:
+        c = raw.strip()
+        if not c:
+            continue
+        low = c.lower()
+        if low not in seen_cand:
+            seen_cand.add(low)
+            expanded.append(c)
+        # If target is 1 word but browser heard multiple words, also test each token
+        if " " in c and " " not in (norm_target or clean_target).strip():
+            for piece in c.split():
+                p_clean = re.sub(r"^[^A-Za-z0-9']+|[^A-Za-z0-9']+$", "", piece)
+                if p_clean and p_clean.lower() not in seen_cand:
+                    seen_cand.add(p_clean.lower())
+                    expanded.append(p_clean)
+
+    if not expanded:
+        return {
+            "target_word": clean_target,
+            "target_ipa": target_ipa,
+            "best_spoken": "",
+            "spoken_ipa": "",
+            "score": 0,
+            "passed": False,
+            "verdict_vi": "Chưa nhận diện được giọng đọc — hãy nói to, rõ sát micro rồi thử lại.",
+            "issues_vi": ["Không nghe rõ từ vừa đọc. Hãy nghe lại giọng mẫu (1.0x hoặc chậm 0.65x) rồi thử lại."],
+            "tip_vi": target_fc.tip_vi if target_fc else None,
+            "final_consonant": target_fc,
+        }
+
+    best_score = -1
+    best_spoken = expanded[0]
+    best_spoken_phones: tuple[str, ...] = ()
+    best_spoken_ipa = ""
+    exact_match = False
+
+    for cand in expanded:
+        cand_norm = normalize_text(cand).normalized_text if cand else cand
+        cand_alpha = re.sub(r"[^a-z0-9']", "", (cand_norm or cand).lower())
+        cand_phones = _word_arpabet_for_scoring(cand_norm or cand)
+        cand_stripped = [_strip_stress(p) for p in cand_phones]
+        cand_ipa, _, _ = analyze_word_phonetics(cand, cand_norm)
+
+        # Exact orthographic match or exact ARPAbet homophone (e.g. two/to, sun/son)
+        if (target_alpha and cand_alpha == target_alpha) or (
+            target_stripped and cand_stripped == target_stripped
+        ):
+            best_score = 100
+            best_spoken = cand
+            best_spoken_phones = cand_phones
+            best_spoken_ipa = cand_ipa or target_ipa
+            exact_match = True
+            break
+
+        # Phoneme similarity (primary weight: 75%) + orthographic similarity (25%)
+        if target_stripped and cand_stripped:
+            p_dist = _levenshtein_seq(target_stripped, cand_stripped)
+            p_sim = max(0.0, 1.0 - p_dist / max(len(target_stripped), len(cand_stripped)))
+        else:
+            p_sim = 0.0
+
+        if target_alpha and cand_alpha:
+            c_dist = _levenshtein_seq(list(target_alpha), list(cand_alpha))
+            c_sim = max(0.0, 1.0 - c_dist / max(len(target_alpha), len(cand_alpha)))
+        else:
+            c_sim = 0.0
+
+        combined_score = round((p_sim * 0.75 + c_sim * 0.25) * 100)
+        if combined_score > best_score:
+            best_score = combined_score
+            best_spoken = cand
+            best_spoken_phones = cand_phones
+            best_spoken_ipa = cand_ipa
+
+    issues: list[str] = []
+    if not exact_match:
+        target_coda = _extract_coda_phones(target_phones)
+        spoken_coda = _extract_coda_phones(best_spoken_phones)
+        spoken_stripped = [_strip_stress(p) for p in best_spoken_phones]
+
+        # 1. Missing final consonant / dropped ending (e.g. worked -> work, asks -> ask, build -> bill)
+        if target_fc and target_coda:
+            target_final = target_coda[-1]
+            spoken_final = spoken_coda[-1] if spoken_coda else None
+
+            if (
+                len(spoken_stripped) < len(target_stripped)
+                and target_stripped[: len(spoken_stripped)] == spoken_stripped
+            ):
+                missing_phones = target_stripped[len(spoken_stripped) :]
+                missing_ipa = "/" + "".join(_CONSONANT_IPA.get(p, p.lower()) for p in missing_phones) + "/"
+                if target_fc.suffix_type and target_fc.suffix_ipa:
+                    issues.append(
+                        f'Bạn đang thiếu đuôi -{target_fc.suffix_type} ({target_fc.suffix_ipa}) — máy nghe giống "{best_spoken}" {best_spoken_ipa} thay vì "{clean_target}" {target_ipa}.'
+                    )
+                else:
+                    issues.append(
+                        f'Bạn đang nuốt âm cuối {missing_ipa} — máy nghe giống "{best_spoken}" {best_spoken_ipa} thay vì "{clean_target}" {target_ipa}.'
+                    )
+                best_score = min(best_score, 74)
+            elif target_fc.is_cluster and len(spoken_coda) < len(target_coda):
+                issues.append(
+                    f'Cụm phụ âm cuối {target_fc.cluster_ipa} chưa đủ âm — hãy bật nối tiếp từng phụ âm thay vì chỉ đọc "{best_spoken}".'
+                )
+                best_score = min(best_score, 76)
+            elif spoken_final and spoken_final != target_final:
+                spoken_final_ipa = f"/{_CONSONANT_IPA.get(spoken_final, spoken_final.lower())}/"
+                if _VOICING_PAIRS.get(target_final) == spoken_final:
+                    issues.append(
+                        f'Nhầm âm cuối vô thanh/hữu thanh: cần bật {target_fc.ipa} thay vì {spoken_final_ipa} (máy nghe thành "{best_spoken}").'
+                    )
+                else:
+                    issues.append(
+                        f'Âm cuối chưa khớp: mục tiêu là {target_fc.ipa} nhưng máy nghe ra {spoken_final_ipa} ("{best_spoken}").'
+                    )
+                best_score = min(best_score, 78)
+
+        # 2. Vowel mismatch diagnostic
+        t_vowels = [_strip_stress(p) for p in target_phones if _is_vowel(p)]
+        s_vowels = [_strip_stress(p) for p in best_spoken_phones if _is_vowel(p)]
+        if t_vowels and s_vowels and t_vowels[0] != s_vowels[0]:
+            tv_ipa = _VOWEL_IPA.get(t_vowels[0], t_vowels[0].lower())
+            sv_ipa = _VOWEL_IPA.get(s_vowels[0], s_vowels[0].lower())
+            issues.append(
+                f'Nguyên âm chính hơi lệch: mục tiêu là /{tv_ipa}/ nhưng bạn đọc gần với /{sv_ipa}/ ("{best_spoken}").'
+            )
+
+        if not issues:
+            issues.append(
+                f'Máy nhận diện nghe giống "{best_spoken}" {best_spoken_ipa}. Hãy bấm "Nghe chậm 0.65x" để chú ý từng âm tiết rồi đọc lại.'
+            )
+
+    score = max(0, min(100, int(best_score)))
+    passed = score >= 85
+    if score == 100:
+        verdict = "Chuẩn xác tuyệt đối! Phát âm rất rõ ràng."
+    elif passed:
+        verdict = "Rất tốt! Phát âm đạt chuẩn."
+    elif score >= 65:
+        verdict = "Gần đúng — hãy chỉnh nhẹ lỗi bên dưới rồi đọc lại nhé!"
+    else:
+        verdict = "Chưa khớp — nghe mẫu chậm (0.65x) rồi thử lại nhé!"
+
+    return {
+        "target_word": clean_target,
+        "target_ipa": target_ipa,
+        "best_spoken": best_spoken,
+        "spoken_ipa": best_spoken_ipa,
+        "score": score,
+        "passed": passed,
+        "verdict_vi": verdict,
+        "issues_vi": issues,
+        "tip_vi": target_fc.tip_vi if target_fc else None,
+        "final_consonant": target_fc,
+    }

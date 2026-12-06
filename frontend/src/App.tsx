@@ -22,6 +22,8 @@ import { PracticeToolbar } from './components/PracticeToolbar'
 import { ShadowRecorderPanel } from './components/ShadowRecorderPanel'
 import { SpeedControl } from './components/SpeedControl'
 import { TeleprompterView } from './components/TeleprompterView'
+import { WordPracticeCard } from './components/WordPracticeCard'
+import { getBackgroundPreset } from './data/backgrounds'
 
 const ChunkEditorModal = lazy(() =>
   import('./components/ChunkEditorModal').then((m) => ({ default: m.ChunkEditorModal })),
@@ -47,6 +49,7 @@ import {
 } from './utils/projectStorage'
 import { rebuildChunksFromBreaks } from './utils/chunkUtils'
 import type {
+  BackgroundPresetId,
   ChunkDisplayStyle,
   ChunkWaitMode,
   FinalConsonantMode,
@@ -55,6 +58,7 @@ import type {
   SavedProjectSummary,
   SynthesizeResponse,
   SynthesizeWordResponse,
+  VideoBgPreset,
   VoiceInfo,
   WordToken,
 } from './types'
@@ -76,11 +80,16 @@ export default function App() {
   const [darkMode, setDarkMode] = useState(
     typeof initialPrefs.darkMode === 'boolean' ? initialPrefs.darkMode : true,
   )
+  const [backgroundId, setBackgroundId] = useState<BackgroundPresetId>(
+    typeof initialPrefs.backgroundId === 'string'
+      ? (initialPrefs.backgroundId as BackgroundPresetId)
+      : 'none',
+  )
   const [text, setText] = useState('')
   const [voices, setVoices] = useState<VoiceInfo[]>([])
   const [voicesLoading, setVoicesLoading] = useState(true)
   const [selectedVoice, setSelectedVoice] = useState(
-    typeof initialPrefs.voice === 'string' ? initialPrefs.voice : 'en-US-JennyNeural',
+    typeof initialPrefs.voice === 'string' ? initialPrefs.voice : 'en-US-AvaNeural',
   )
   const [rate, setRate] = useState(
     typeof initialPrefs.rate === 'number' ? initialPrefs.rate : 1.0,
@@ -123,10 +132,18 @@ export default function App() {
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
 
-  // Single-word slow pronunciation drill state
+  // Single-word pronunciation coach & slow drill state
+  const [practiceTarget, setPracticeTarget] = useState<{
+    word: string
+    wordIndex: number | null
+  } | null>(null)
   const [activeWordDrill, setActiveWordDrill] = useState<SynthesizeWordResponse | null>(null)
   const [loadingWord, setLoadingWord] = useState<string | null>(null)
+  const [wordLoadingSpeed, setWordLoadingSpeed] = useState<'normal' | 'slow' | null>(null)
+  const [masteredWords, setMasteredWords] = useState<Set<string>>(() => new Set())
   const wordAudioRef = useRef<HTMLAudioElement | null>(null)
+  const wordClipCacheRef = useRef<Map<string, SynthesizeWordResponse>>(new Map())
+  const practiceCardRef = useRef<HTMLDivElement | null>(null)
 
   const [normPreview, setNormPreview] = useState<NormalizeResponse | null>(null)
   const [editedNormalized, setEditedNormalized] = useState('')
@@ -177,6 +194,7 @@ export default function App() {
         PREFS_KEY,
         JSON.stringify({
           darkMode,
+          backgroundId,
           voice: selectedVoice,
           rate,
           ipaMode,
@@ -192,6 +210,7 @@ export default function App() {
     }
   }, [
     darkMode,
+    backgroundId,
     selectedVoice,
     rate,
     ipaMode,
@@ -340,6 +359,9 @@ export default function App() {
         if (result && res.original_text !== result.original_text) {
           setTranslations([])
           setTranslatedForKey(null)
+          setPracticeTarget(null)
+          setActiveWordDrill(null)
+          setMasteredWords(new Set())
         }
 
         setResult(res)
@@ -722,7 +744,7 @@ export default function App() {
     }
   }, [showVietnamese, result, fetchTranslationsIfNeeded])
 
-  // --- Single-word slow pronunciation drill ---
+  // --- Single-word click-to-read & pronunciation coach ---
   const playWordClip = useCallback(
     (url: string) => {
       audioSync.pause()
@@ -737,17 +759,55 @@ export default function App() {
     [audioSync.pause],
   )
 
-  const handleDrillWord = useCallback(
-    async (rawWord: string) => {
+  const openWordPractice = useCallback(
+    async (
+      rawWord: string,
+      opts?: { wordIndex?: number | null; targetRate?: number; scrollIntoView?: boolean },
+    ) => {
       audioSync.pause()
       const clean = rawWord.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9']+$/g, '') || rawWord
+      if (!clean) return
+
+      const targetRate = opts?.targetRate ?? 1.0
+      const speedKey: 'normal' | 'slow' = targetRate < 0.85 ? 'slow' : 'normal'
+
+      let resolvedIndex = opts?.wordIndex ?? null
+      if (resolvedIndex === null && result) {
+        const lowerClean = clean.toLowerCase()
+        const match = result.words.find(
+          (w) =>
+            w.normalized.toLowerCase() === lowerClean ||
+            w.display.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9']+$/g, '').toLowerCase() === lowerClean,
+        )
+        if (match) resolvedIndex = match.index
+      }
+
+      setPracticeTarget({ word: clean, wordIndex: resolvedIndex })
+      if (opts?.scrollIntoView) {
+        window.requestAnimationFrame(() => {
+          practiceCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+        })
+      }
+
+      const cacheKey = `${clean.toLowerCase()}|${selectedVoice}|${targetRate.toFixed(2)}`
+      const cached = wordClipCacheRef.current.get(cacheKey)
+      if (cached) {
+        setActiveWordDrill(cached)
+        setLoadingWord(null)
+        setWordLoadingSpeed(null)
+        playWordClip(cached.audio_url)
+        return
+      }
+
       wordDrillAbortRef.current?.abort()
       const controller = new AbortController()
       wordDrillAbortRef.current = controller
       setLoadingWord(clean)
+      setWordLoadingSpeed(speedKey)
       try {
-        const res = await synthesizeSingleWord(clean, selectedVoice, controller.signal)
+        const res = await synthesizeSingleWord(clean, selectedVoice, targetRate, controller.signal)
         if (wordDrillAbortRef.current !== controller) return
+        wordClipCacheRef.current.set(cacheKey, res)
         setActiveWordDrill(res)
         playWordClip(res.audio_url)
       } catch (err) {
@@ -756,24 +816,27 @@ export default function App() {
       } finally {
         if (wordDrillAbortRef.current === controller) {
           setLoadingWord(null)
+          setWordLoadingSpeed(null)
         }
       }
     },
-    [selectedVoice, playWordClip, audioSync.pause],
+    [selectedVoice, result, playWordClip, audioSync.pause],
   )
 
   const handleSpeakWordToken = useCallback(
     (word: WordToken) => {
-      void handleDrillWord(word.display)
+      void openWordPractice(word.display, { wordIndex: word.index, targetRate: 0.65 })
     },
-    [handleDrillWord],
+    [openWordPractice],
   )
 
   const handleWordClick = useCallback(
     (idx: number) => {
-      audioSync.seekToWord(idx, true)
+      const token = result?.words[idx]
+      if (!token) return
+      void openWordPractice(token.display, { wordIndex: idx, targetRate: 1.0 })
     },
-    [audioSync.seekToWord],
+    [result, openWordPractice],
   )
 
   const handleLoadSample = useCallback(() => {
@@ -787,11 +850,52 @@ export default function App() {
   const handleOpenChunkEditor = useCallback(() => setChunkEditorOpen(true), [])
   const handleNormalizeClick = useCallback(() => void handleNormalize(), [handleNormalize])
   const handleSynthesizeClick = useCallback(() => void runSynthesize(), [runSynthesize])
-  const handleDrillWordClick = useCallback((w: string) => void handleDrillWord(w), [handleDrillWord])
-  const handleCloseDrill = useCallback(() => setActiveWordDrill(null), [])
-  const handleReplayDrill = useCallback(() => {
-    if (activeWordDrill) playWordClip(activeWordDrill.audio_url)
-  }, [activeWordDrill, playWordClip])
+  const handleDrillWordClick = useCallback(
+    (w: string) => void openWordPractice(w, { targetRate: 0.65, scrollIntoView: true }),
+    [openWordPractice],
+  )
+  const handlePracticeFromRecorder = useCallback(
+    (w: string) => void openWordPractice(w, { targetRate: 1.0, scrollIntoView: true }),
+    [openWordPractice],
+  )
+  const handlePlayPracticeNormal = useCallback(() => {
+    if (!practiceTarget) return
+    void openWordPractice(practiceTarget.word, {
+      wordIndex: practiceTarget.wordIndex,
+      targetRate: 1.0,
+    })
+  }, [practiceTarget, openWordPractice])
+  const handlePlayPracticeSlow = useCallback(() => {
+    if (!practiceTarget) return
+    void openWordPractice(practiceTarget.word, {
+      wordIndex: practiceTarget.wordIndex,
+      targetRate: 0.65,
+    })
+  }, [practiceTarget, openWordPractice])
+  const handleContinueFromPractice = useCallback(() => {
+    if (practiceTarget?.wordIndex === null || practiceTarget?.wordIndex === undefined) return
+    wordAudioRef.current?.pause()
+    audioSync.seekToWord(practiceTarget.wordIndex, true)
+  }, [practiceTarget, audioSync.seekToWord])
+  const handleWordMastered = useCallback(
+    (w: string) => {
+      const norm = w.toLowerCase().replace(/[^a-z0-9']/g, '')
+      if (!norm) return
+      setMasteredWords((prev) => {
+        if (prev.has(norm)) return prev
+        const next = new Set(prev)
+        next.add(norm)
+        return next
+      })
+      showToast(`Tuyệt vời! Bạn đã đọc chuẩn từ “${w}”`)
+    },
+    [showToast],
+  )
+  const handleClosePractice = useCallback(() => {
+    wordAudioRef.current?.pause()
+    setPracticeTarget(null)
+    setActiveWordDrill(null)
+  }, [])
 
   const waitingChunk =
     result && audioSync.waitingChunkIndex !== null
@@ -803,14 +907,34 @@ export default function App() {
     else audioSync.playCurrentSentenceOnce()
   }, [waitingChunk, audioSync.replayWaitingChunk, audioSync.playCurrentSentenceOnce])
 
+  const activeBg = getBackgroundPreset(backgroundId)
+  const practiceWordNorm = practiceTarget
+    ? practiceTarget.word.toLowerCase().replace(/[^a-z0-9']/g, '')
+    : ''
+  const defaultVideoBgPreset: VideoBgPreset | null =
+    backgroundId === 'none' ? null : backgroundId
+
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="relative flex min-h-screen flex-col">
+      {/* Gentle Pastel Watercolor Workspace Background + Adaptive Readability Veil */}
+      {activeBg.imageUrl && (
+        <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+          <div
+            className="h-full w-full bg-cover bg-center bg-no-repeat transition-opacity duration-500"
+            style={{ backgroundImage: `url(${activeBg.imageUrl})` }}
+          />
+          <div className="absolute inset-0 bg-white/58 backdrop-blur-[2px] dark:bg-[#0B0F19]/72" />
+        </div>
+      )}
+
       <Header
         darkMode={darkMode}
+        backgroundId={backgroundId}
         savedCount={projects.length}
         canExport={Boolean(result)}
         canSave={Boolean(text.trim())}
         onToggleTheme={() => setDarkMode((d) => !d)}
+        onBackgroundChange={setBackgroundId}
         onOpenProjects={() => setProjectsOpen(true)}
         onQuickSave={() => void handleSaveProject('')}
         onOpenExport={() => setExportModalOpen(true)}
@@ -827,7 +951,7 @@ export default function App() {
         </div>
       )}
 
-      <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-4 p-4 sm:p-6">
+      <main className="relative z-10 mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-4 p-4 sm:p-6">
         {serverWaking && (
           <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs font-medium text-amber-800 dark:text-amber-200">
             <CloudSun className="h-4 w-4 shrink-0 animate-pulse text-amber-500" />
@@ -888,7 +1012,7 @@ export default function App() {
           />
 
           <section className="flex min-w-0 flex-col gap-3">
-            <div className="rounded-2xl border border-slate-200/90 bg-white px-4 py-3 shadow-sm dark:border-slate-800/90 dark:bg-[#121826]">
+            <div className="rounded-2xl border border-slate-200/90 bg-white/92 px-4 py-3 shadow-sm backdrop-blur-sm dark:border-slate-800/90 dark:bg-[#121826]/92">
               <SpeedControl
                 rate={rate}
                 onChange={handleRateChange}
@@ -925,6 +1049,7 @@ export default function App() {
             <TeleprompterView
               result={result}
               activeWordIndex={audioSync.activeWordIndex}
+              selectedWordIndex={practiceTarget?.wordIndex ?? null}
               waitingChunkIndex={audioSync.waitingChunkIndex}
               isPlaying={audioSync.isPlaying}
               fontSize={fontSize}
@@ -945,6 +1070,26 @@ export default function App() {
               onLoadSample={handleLoadSample}
               onOpenChunkEditor={handleOpenChunkEditor}
             />
+
+            {practiceTarget && (
+              <div ref={practiceCardRef}>
+                <WordPracticeCard
+                  word={practiceTarget.word}
+                  wordIndex={practiceTarget.wordIndex}
+                  wordInfo={activeWordDrill}
+                  loadingSpeed={wordLoadingSpeed}
+                  isMastered={Boolean(practiceWordNorm && masteredWords.has(practiceWordNorm))}
+                  onPlayNormal={handlePlayPracticeNormal}
+                  onPlaySlow={handlePlayPracticeSlow}
+                  onContinueFromHere={
+                    practiceTarget.wordIndex !== null ? handleContinueFromPractice : undefined
+                  }
+                  onPauseMainAudio={audioSync.pause}
+                  onWordMastered={handleWordMastered}
+                  onClose={handleClosePractice}
+                />
+              </div>
+            )}
 
             <ControlBar
               disabled={!result}
@@ -989,6 +1134,8 @@ export default function App() {
                     ? waitingChunk.text
                     : result.sentences[audioSync.activeSentenceIndex]?.text ?? result.original_text
                 }
+                masteredWords={masteredWords}
+                onPracticeWord={handlePracticeFromRecorder}
                 onPlayReference={handlePlayReference}
                 onPauseMainAudio={audioSync.pause}
               />
@@ -997,11 +1144,8 @@ export default function App() {
             {result && (
               <FinalConsonantPanel
                 items={result.final_consonant_summary}
-                activeWordDrill={activeWordDrill}
                 loadingWord={loadingWord}
                 onDrillWord={handleDrillWordClick}
-                onCloseDrill={handleCloseDrill}
-                onReplayDrill={handleReplayDrill}
               />
             )}
           </section>
@@ -1035,6 +1179,7 @@ export default function App() {
             showIpa={ipaMode !== 'off'}
             showFinalConsonants={showFinalConsonants}
             showSentenceStress={showSentenceStress}
+            defaultBgPreset={defaultVideoBgPreset}
             onClose={() => setExportModalOpen(false)}
           />
         )}

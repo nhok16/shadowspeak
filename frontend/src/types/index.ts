@@ -6,6 +6,14 @@ export type ChunkWaitMode = 'auto' | 'space'
 export type AspectRatio = '16:9' | '9:16'
 export type VideoQuality = '720p' | '1080p'
 export type VideoTheme = 'midnight' | 'warm_studio' | 'clean_light' | 'youtube_bold'
+export type BackgroundPresetId =
+  | 'none'
+  | 'sunset-clouds'
+  | 'misty-forest'
+  | 'sakura-breeze'
+  | 'dawn-lake'
+  | 'starry-night'
+export type VideoBgPreset = Exclude<BackgroundPresetId, 'none'>
 
 export interface VoiceInfo {
   id: string
@@ -15,6 +23,7 @@ export interface VoiceInfo {
   gender: 'female' | 'male'
   description_vi: string
   preview_url: string
+  tag_vi?: string | null
 }
 
 export interface TokenSpan {
@@ -129,10 +138,24 @@ export interface SynthesizeResponse {
 export interface SynthesizeWordResponse {
   word: string
   audio_url: string
+  rate: number
   ipa: string
   stressed_span: [number, number] | null
   final_consonant: FinalConsonantInfo | null
   tip_vi: string | null
+}
+
+export interface ScoreWordResponse {
+  target_word: string
+  target_ipa: string
+  best_spoken: string
+  spoken_ipa: string
+  score: number
+  passed: boolean
+  verdict_vi: string
+  issues_vi: string[]
+  tip_vi: string | null
+  final_consonant: FinalConsonantInfo | null
 }
 
 export interface ExportVideoRequest {
@@ -150,6 +173,7 @@ export interface ExportVideoRequest {
   quality?: VideoQuality
   theme: VideoTheme
   bg_color?: string | null
+  bg_preset?: VideoBgPreset | null
   bg_image_id?: string | null
   logo_image_id?: string | null
   title: string

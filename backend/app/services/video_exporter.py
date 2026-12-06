@@ -31,7 +31,15 @@ AspectRatio = Literal["16:9", "9:16"]
 VideoQuality = Literal["720p", "1080p"]
 VideoTheme = Literal["midnight", "warm_studio", "clean_light", "youtube_bold"]
 ChunkStyle = Literal["slash", "tint"]
+BackgroundPreset = Literal[
+    "sunset-clouds",
+    "misty-forest",
+    "sakura-breeze",
+    "dawn-lake",
+    "starry-night",
+]
 
+BUILTIN_BG_DIR = Path(__file__).resolve().parent.parent / "assets" / "backgrounds"
 _RE_ASSET_ID = re.compile(r"^[a-f0-9]{16}\.(png|jpg|jpeg|webp)$")
 _TMP_TTL_SECONDS = 2 * 3600
 _MAX_JOBS_KEPT = 40
@@ -40,7 +48,7 @@ _MAX_JOBS_KEPT = 40
 class ExportVideoRequest(BaseModel):
     text: str = Field(..., min_length=1)
     normalized_text: str | None = None
-    voice: str = "en-US-JennyNeural"
+    voice: str = "en-US-AvaNeural"
     rate: float = Field(default=1.0, ge=0.5, le=1.5)
     provider: str = "edge"
     final_consonant_mode: FinalConsonantMode = "off"
@@ -54,6 +62,7 @@ class ExportVideoRequest(BaseModel):
     quality: VideoQuality = "720p"
     theme: VideoTheme = "midnight"
     bg_color: str | None = None
+    bg_preset: BackgroundPreset | None = None
     bg_image_id: str | None = None
     logo_image_id: str | None = None
     title: str = "ShadowSpeak · Luyện Nói Tiếng Anh"
@@ -385,6 +394,7 @@ def _build_base_canvas(
     palette: ThemePalette,
     bg_color_override: tuple[int, int, int] | None,
     bg_image_id: str | None,
+    bg_preset: BackgroundPreset | None,
     logo_image_id: str | None,
     title: str,
     header_h: int,
@@ -393,17 +403,25 @@ def _build_base_canvas(
     base_rgb = bg_color_override or palette.bg
     img = Image.new("RGBA", (width, height), (*base_rgb, 255))
 
+    bg_path: Path | None = None
     if bg_image_id:
-        bg_path = UPLOAD_DIR / bg_image_id
-        if bg_path.exists():
-            try:
-                bg_img = Image.open(bg_path).convert("RGBA")
-                fitted = ImageOps.fit(bg_img, (width, height), method=Image.Resampling.LANCZOS)
-                img.paste(fitted, (0, 0))
-                scrim = Image.new("RGBA", (width, height), palette.scrim)
-                img = Image.alpha_composite(img, scrim)
-            except Exception as exc:
-                logger.warning("Could not load custom background image %s: %s", bg_image_id, exc)
+        candidate = UPLOAD_DIR / bg_image_id
+        if candidate.exists():
+            bg_path = candidate
+    elif bg_preset:
+        candidate = BUILTIN_BG_DIR / f"{bg_preset}.jpg"
+        if candidate.exists():
+            bg_path = candidate
+
+    if bg_path is not None:
+        try:
+            bg_img = Image.open(bg_path).convert("RGBA")
+            fitted = ImageOps.fit(bg_img, (width, height), method=Image.Resampling.LANCZOS)
+            img.paste(fitted, (0, 0))
+            scrim = Image.new("RGBA", (width, height), palette.scrim)
+            img = Image.alpha_composite(img, scrim)
+        except Exception as exc:
+            logger.warning("Could not load background image %s: %s", bg_path.name, exc)
 
     # Top header bar
     overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
@@ -685,6 +703,7 @@ class VideoExportManager:
             palette=palette,
             bg_color_override=bg_override,
             bg_image_id=req.bg_image_id,
+            bg_preset=req.bg_preset,
             logo_image_id=req.logo_image_id,
             title=req.title or "ShadowSpeak",
             header_h=header_h,

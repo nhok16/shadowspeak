@@ -151,3 +151,74 @@ def test_upload_video_asset_validates_real_image() -> None:
         )
         assert ok_resp.status_code == 200
         assert ok_resp.json()["asset_id"].endswith(".png")
+
+
+def test_voices_include_four_bright_young_female_voices_with_ava_default() -> None:
+    with TestClient(app) as client:
+        resp = client.get("/api/voices")
+        assert resp.status_code == 200
+        voices = resp.json()
+        assert len(voices) == 10
+        assert voices[0]["id"] == "en-US-AvaNeural"
+        assert voices[0]["tag_vi"] == "Trẻ · Sáng"
+        ids = {v["id"] for v in voices}
+        for expected in (
+            "en-US-AvaNeural",
+            "en-US-EmmaNeural",
+            "en-US-AnaNeural",
+            "en-GB-LibbyNeural",
+        ):
+            assert expected in ids
+
+
+def test_score_word_api_endpoint() -> None:
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/score-word",
+            json={"target_word": "worked", "spoken_candidates": ["work"]},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["target_word"] == "worked"
+        assert data["score"] < 85
+        assert data["passed"] is False
+        assert any("/t/" in issue for issue in data["issues_vi"])
+
+        ok_resp = client.post(
+            "/api/score-word",
+            json={"target_word": "worked", "spoken_candidates": ["worked"]},
+        )
+        assert ok_resp.status_code == 200
+        assert ok_resp.json()["score"] == 100
+        assert ok_resp.json()["passed"] is True
+
+
+def test_video_builtin_bg_preset_validation_and_canvas_render() -> None:
+    from PIL import ImageFont
+    from app.services.video_exporter import BUILTIN_BG_DIR, ExportVideoRequest, THEMES, _build_base_canvas
+
+    for slug in ("sunset-clouds", "misty-forest", "sakura-breeze", "dawn-lake", "starry-night"):
+        assert (BUILTIN_BG_DIR / f"{slug}.jpg").exists(), f"Missing bundled preset {slug}.jpg"
+
+    req = ExportVideoRequest(text="Hello world.", bg_preset="sakura-breeze")
+    assert req.bg_preset == "sakura-breeze"
+    canvas = _build_base_canvas(
+        1280,
+        720,
+        THEMES["midnight"],
+        None,
+        None,
+        "sakura-breeze",
+        None,
+        "ShadowSpeak Test",
+        84,
+        ImageFont.load_default(),
+    )
+    assert canvas.size == (1280, 720)
+
+    with TestClient(app) as client:
+        bad = client.post(
+            "/api/export-video",
+            json={"text": "Hello world.", "bg_preset": "../etc/passwd"},
+        )
+        assert bad.status_code == 422

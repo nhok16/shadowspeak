@@ -6,6 +6,7 @@ import type {
   ProjectSettings,
   SavedProjectDetail,
   SavedProjectSummary,
+  ScoreWordResponse,
   SentenceInfo,
   SynthesizeRequest,
   SynthesizeResponse,
@@ -84,10 +85,30 @@ export function synthesizePassage(payload: SynthesizeRequest, signal?: AbortSign
   })
 }
 
-export function synthesizeSingleWord(word: string, voice: string, signal?: AbortSignal) {
+export function synthesizeSingleWord(
+  word: string,
+  voice: string,
+  rate = 1.0,
+  signal?: AbortSignal,
+) {
   return requestJson<SynthesizeWordResponse>('/api/synthesize-word', {
     method: 'POST',
-    body: JSON.stringify({ word, voice }),
+    body: JSON.stringify({ word, voice, rate }),
+    signal,
+  })
+}
+
+export function scoreSingleWord(
+  targetWord: string,
+  spokenCandidates: string[],
+  signal?: AbortSignal,
+) {
+  return requestJson<ScoreWordResponse>('/api/score-word', {
+    method: 'POST',
+    body: JSON.stringify({
+      target_word: targetWord,
+      spoken_candidates: spokenCandidates,
+    }),
     signal,
   })
 }

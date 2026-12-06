@@ -18,6 +18,7 @@ class VoiceInfo(BaseModel):
     gender: Literal["female", "male"]
     description_vi: str
     preview_url: str
+    tag_vi: str | None = None
 
 
 class TokenSpan(BaseModel):
@@ -114,7 +115,7 @@ class ChunkInfo(BaseModel):
 class SynthesizeRequest(BaseModel):
     text: str = Field(..., min_length=1)
     normalized_text: str | None = None
-    voice: str = "en-US-JennyNeural"
+    voice: str = "en-US-AvaNeural"
     rate: float = Field(default=1.0, ge=MIN_RATE, le=MAX_RATE)
     provider: str = "edge"
     final_consonant_mode: FinalConsonantMode = "off"
@@ -171,17 +172,37 @@ class SynthesizeResponse(BaseModel):
 
 class SynthesizeWordRequest(BaseModel):
     word: str = Field(..., min_length=1, max_length=80)
-    voice: str = "en-US-JennyNeural"
+    voice: str = "en-US-AvaNeural"
+    rate: float = Field(default=1.0, ge=MIN_RATE, le=MAX_RATE)
     provider: str = "edge"
 
 
 class SynthesizeWordResponse(BaseModel):
     word: str
     audio_url: str
+    rate: float = 1.0
     ipa: str
     stressed_span: tuple[int, int] | None = None
     final_consonant: FinalConsonantInfo | None = None
     tip_vi: str | None = None
+
+
+class ScoreWordRequest(BaseModel):
+    target_word: str = Field(..., min_length=1, max_length=80)
+    spoken_candidates: list[str] = Field(default_factory=list, max_length=10)
+
+
+class ScoreWordResponse(BaseModel):
+    target_word: str
+    target_ipa: str
+    best_spoken: str
+    spoken_ipa: str
+    score: int = Field(..., ge=0, le=100)
+    passed: bool
+    verdict_vi: str
+    issues_vi: list[str] = Field(default_factory=list)
+    tip_vi: str | None = None
+    final_consonant: FinalConsonantInfo | None = None
 
 
 class TranslateRequest(BaseModel):
