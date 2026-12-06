@@ -45,6 +45,7 @@ import {
   renameLocalProject,
   upsertLocalProject,
 } from './utils/projectStorage'
+import { rebuildChunksFromBreaks } from './utils/chunkUtils'
 import type {
   ChunkDisplayStyle,
   ChunkWaitMode,
@@ -445,18 +446,46 @@ export default function App() {
     [result, chunkMode, audioSync, runSynthesize],
   )
 
-  const handleApplyCustomChunks = (breaks: number[] | null) => {
-    setCustomChunkBreaks(breaks)
-    setChunkEditorOpen(false)
-    if (!result) return
-    void runSynthesize({
-      chunkMode: true,
-      customChunkBreaks: breaks,
-      preserveWordIdx: 0,
-      resumePlay: false,
-      isAudioUpdate: true,
-    })
-  }
+  const handleApplyChunksInstant = useCallback(
+    (breaks: number[], pauseMs: number) => {
+      setCustomChunkBreaks(breaks)
+      setChunkPauseMs(pauseMs)
+      setChunkMode(true)
+      setChunkEditorOpen(false)
+      setResult((prev) => {
+        if (!prev) return prev
+        const rebuilt = rebuildChunksFromBreaks(prev.words, breaks)
+        return {
+          ...prev,
+          words: rebuilt.words,
+          chunks: rebuilt.chunks,
+          chunk_pause_ms: pauseMs,
+        }
+      })
+      showToast(`Đã cập nhật chia cụm (${breaks.length} cụm)!`)
+    },
+    [showToast],
+  )
+
+  const handleApplyCustomChunks = useCallback(
+    (breaks: number[] | null, pauseMs?: number) => {
+      const targetPause = pauseMs ?? chunkPauseMs
+      setCustomChunkBreaks(breaks)
+      setChunkPauseMs(targetPause)
+      setChunkMode(true)
+      setChunkEditorOpen(false)
+      if (!result) return
+      void runSynthesize({
+        chunkMode: true,
+        chunkPauseMs: targetPause,
+        customChunkBreaks: breaks,
+        preserveWordIdx: 0,
+        resumePlay: false,
+        isAudioUpdate: true,
+      })
+    },
+    [chunkPauseMs, result, runSynthesize],
+  )
 
   // --- Saved Projects CRUD handlers ---
 
@@ -813,7 +842,7 @@ export default function App() {
             onSynthesize={handleSynthesizeClick}
           />
 
-          <section className="flex flex-col gap-3">
+          <section className="flex min-w-0 flex-col gap-3">
             <div className="rounded-2xl border border-slate-200/90 bg-white px-4 py-3 shadow-sm dark:border-slate-800/90 dark:bg-[#121826]">
               <SpeedControl
                 rate={rate}
@@ -869,6 +898,7 @@ export default function App() {
               onWordClick={handleWordClick}
               onSpeakWord={handleSpeakWordToken}
               onLoadSample={handleLoadSample}
+              onOpenChunkEditor={handleOpenChunkEditor}
             />
 
             <ControlBar
@@ -937,8 +967,11 @@ export default function App() {
           <ChunkEditorModal
             words={result.words}
             chunks={result.chunks}
+            audioUrl={result.audio_url ? apiUrl(result.audio_url) : null}
+            chunkPauseMs={chunkPauseMs}
             onClose={() => setChunkEditorOpen(false)}
-            onApply={handleApplyCustomChunks}
+            onApplyInstant={handleApplyChunksInstant}
+            onApplyWithAudio={handleApplyCustomChunks}
           />
         )}
 

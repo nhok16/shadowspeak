@@ -225,7 +225,7 @@ export const ShadowRecorderPanel = memo(function ShadowRecorderPanel({
     transcript && targetWords.length > 0 ? Math.round((matchedCount / targetWords.length) * 100) : null
 
   return (
-    <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm dark:border-slate-800/90 dark:bg-[#121826]">
+    <div className="min-w-0 space-y-3 overflow-hidden rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm dark:border-slate-800/90 dark:bg-[#121826]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-500/15 text-rose-600 dark:text-rose-400">
@@ -323,7 +323,7 @@ export const ShadowRecorderPanel = memo(function ShadowRecorderPanel({
 
       {/* Target Sentence + Speech Recognition Word-Match Feedback */}
       {targetText && (
-        <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-[#0B0F19]/60">
+        <div className="min-w-0 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-[#0B0F19]/60">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 text-[11px] text-slate-500 dark:text-slate-400">
             <span>Nội dung mục tiêu:</span>
             {matchPercent !== null && (
@@ -333,7 +333,7 @@ export const ShadowRecorderPanel = memo(function ShadowRecorderPanel({
               </span>
             )}
           </div>
-          <p className="flex flex-wrap gap-x-1.5 gap-y-1 text-sm leading-relaxed">
+          <p className="flex flex-wrap gap-x-1.5 gap-y-1 break-words text-sm leading-relaxed">
             {targetWords.map((w, idx) => {
               const matched = transcript ? spokenSet.has(normalizeToken(w)) : null
               return (
@@ -354,14 +354,15 @@ export const ShadowRecorderPanel = memo(function ShadowRecorderPanel({
           </p>
 
           {transcript && (
-            <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-200/70 pt-2 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-              <span className="truncate">
-                Nhận diện bạn vừa đọc: <em className="text-slate-700 dark:text-slate-200">“{transcript}”</em>
-              </span>
+            <div className="mt-2 flex items-start justify-between gap-3 border-t border-slate-200/70 pt-2 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+              <div className="max-h-28 min-w-0 flex-1 overflow-y-auto pr-1 whitespace-normal break-words leading-relaxed">
+                <span>Nhận diện bạn vừa đọc: </span>
+                <em className="text-slate-700 dark:text-slate-200">“{transcript}”</em>
+              </div>
               <button
                 type="button"
                 onClick={() => setTranscript('')}
-                className="inline-flex shrink-0 items-center gap-1 text-[11px] hover:text-indigo-500"
+                className="mt-0.5 inline-flex shrink-0 items-center gap-1 text-[11px] hover:text-indigo-500"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>Xoá</span>

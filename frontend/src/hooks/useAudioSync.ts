@@ -389,6 +389,8 @@ export function useAudioSync(
   const jumpSentence = useCallback(
     (delta: number) => {
       if (sentencesRef.current.length === 0) return
+      const audio = audioRef.current
+      const wasPlaying = Boolean(audio && !audio.paused && !audio.ended)
       const curIdx =
         activeWordRef.current >= 0
           ? wordsRef.current[activeWordRef.current]?.sentence_index ?? 0
@@ -399,7 +401,10 @@ export function useAudioSync(
         lockedSentenceRef.current = nextIdx
         const firstWord = wordsRef.current[sent.start_word_idx]
         if (firstWord) activeChunkTargetRef.current = firstWord.chunk_index
-        seekToMs(sent.start_ms, true)
+        seekToMs(sent.start_ms, wasPlaying)
+        // Pin exact sentence start word even when jumping from paused/initial state
+        activeWordRef.current = sent.start_word_idx
+        setActiveWordIndex(sent.start_word_idx)
       }
     },
     [seekToMs],

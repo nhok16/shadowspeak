@@ -1,35 +1,74 @@
-import { useMemo, useState } from 'react'
-import { RotateCcw, Scissors, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Check,
+  Merge,
+  RotateCcw,
+  Scissors,
+  Sparkles,
+  Square,
+  Volume2,
+  X,
+} from 'lucide-react'
 import type { ChunkInfo, WordToken } from '../types'
+import {
+  buildPresetBreaks,
+  getSentenceStartSet,
+  type ChunkPreset,
+} from '../utils/chunkUtils'
 
 interface ChunkEditorModalProps {
   words: WordToken[]
   chunks: ChunkInfo[]
+  audioUrl: string | null
+  chunkPauseMs: number
   onClose: () => void
-  onApply: (customBreaks: number[] | null) => void
+  onApplyInstant: (customBreaks: number[], pauseMs: number) => void
+  onApplyWithAudio: (customBreaks: number[] | null, pauseMs: number) => void
 }
+
+const PRESET_BUTTONS: { id: ChunkPreset; label: string }[] = [
+  { id: 'punct', label: 'Theo dấu câu' },
+  { id: 'every3', label: 'Mỗi 3 từ' },
+  { id: 'every4', label: 'Mỗi 4 từ' },
+  { id: 'every5', label: 'Mỗi 5 từ' },
+  { id: 'every6', label: 'Mỗi 6 từ' },
+  { id: 'sentence', label: 'Gộp theo câu' },
+]
 
 export function ChunkEditorModal({
   words,
   chunks,
+  audioUrl,
+  chunkPauseMs,
   onClose,
-  onApply,
+  onApplyInstant,
+  onApplyWithAudio,
 }: ChunkEditorModalProps) {
-  const sentenceStarts = useMemo(() => {
-    const set = new Set<number>()
-    let prev = -1
-    for (const w of words) {
-      if (w.sentence_index !== prev) {
-        set.add(w.index)
-        prev = w.sentence_index
-      }
-    }
-    return set
-  }, [words])
+  const sentenceStarts = useMemo(() => getSentenceStartSet(words), [words])
 
   const [breaks, setBreaks] = useState<Set<number>>(
     () => new Set(chunks.map((c) => c.start_word_idx)),
   )
+  const [pauseMs, setPauseMs] = useState(chunkPauseMs)
+  const [playingChunkKey, setPlayingChunkKey] = useState<string | null>(null)
+
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null)
+  const stopRafRef = useRef<number | null>(null)
+
+  const stopPreview = () => {
+    if (stopRafRef.current !== null) {
+      cancelAnimationFrame(stopRafRef.current)
+      stopRafRef.current = null
+    }
+    previewAudioRef.current?.pause()
+    setPlayingChunkKey(null)
+  }
+
+  useEffect(() => {
+    return () => {
+      stopPreview()
+    }
+  }, [])
 
   const sentences = useMemo(() => {
     const map = new Map<number, WordToken[]>()
@@ -51,18 +90,86 @@ export function ChunkEditorModal({
     })
   }
 
+  const mergeSentence = (sentWords: WordToken[]) => {
+    if (sentWords.length <= 1) return
+    setBreaks((prev) => {
+      const next = new Set(prev)
+      for (let i = 1; i < sentWords.length; i++) {
+        next.delete(sentWords[i].index)
+      }
+      return next
+    })
+  }
+
+  const applyPreset = (preset: ChunkPreset) => {
+    setBreaks(new Set(buildPresetBreaks(words, preset)))
+  }
+
+  const handlePreviewChunk = (chunkKey: string, chunkWords: WordToken[]) => {
+    if (!audioUrl || chunkWords.length === 0) return
+    if (playingChunkKey === chunkKey) {
+      stopPreview()
+      return
+    }
+    stopPreview()
+    if (!previewAudioRef.current) {
+      previewAudioRef.current = new Audio()
+    }
+    const audio = previewAudioRef.current
+    if (audio.src !== audioUrl) {
+      audio.src = audioUrl
+    }
+    const startSec = chunkWords[0].start_ms / 1000
+    const endSec = (chunkWords[chunkWords.length - 1].end_ms + 40) / 1000
+
+    const startPlayback = () => {
+      audio.currentTime = startSec
+      setPlayingChunkKey(chunkKey)
+      void audio.play().catch(() => setPlayingChunkKey(null))
+      const watch = () => {
+        if (!previewAudioRef.current || previewAudioRef.current.paused) {
+          setPlayingChunkKey(null)
+          return
+        }
+        if (previewAudioRef.current.currentTime >= endSec) {
+          previewAudioRef.current.pause()
+          setPlayingChunkKey(null)
+          return
+        }
+        stopRafRef.current = requestAnimationFrame(watch)
+      }
+      stopRafRef.current = requestAnimationFrame(watch)
+    }
+
+    if (audio.readyState >= 1) {
+      startPlayback()
+    } else {
+      audio.onloadedmetadata = () => {
+        audio.onloadedmetadata = null
+        startPlayback()
+      }
+      audio.load()
+    }
+  }
+
+  const sortedBreaks = useMemo(() => Array.from(breaks).sort((a, b) => a - b), [breaks])
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs">
-      <div className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#121826]">
+      <div className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#121826]">
+        {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
-          <div className="flex items-center gap-2">
-            <Scissors className="h-4 w-4 text-indigo-500" />
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500/15 text-sky-500">
+              <Scissors className="h-4 w-4" />
+            </span>
             <div>
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                Chỉnh sửa chia cụm (Chunk) thủ công
+                Chỉnh sửa chia cụm (Chunk)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Bấm vào khoảng trống giữa hai từ để thêm hoặc xoá dấu ngắt <code className="font-mono">/</code> (hiện có {breaks.size} cụm)
+                Bấm dấu <code className="font-mono font-bold">/</code> hoặc <code className="font-mono font-bold">·</code> giữa hai từ để tách hoặc gộp cụm · Hiện có{' '}
+                <strong className="text-sky-600 dark:text-sky-400">{breaks.size} cụm</strong>
               </p>
             </div>
           </div>
@@ -76,69 +183,194 @@ export function ChunkEditorModal({
           </button>
         </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto p-5">
-          {sentences.map(([sIdx, sentWords]) => (
-            <div
-              key={sIdx}
-              className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-[#0B0F19]/60"
-            >
-              <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                Câu {sIdx + 1}
-              </div>
-              <div className="flex flex-wrap items-center gap-y-2 text-base leading-relaxed">
-                {sentWords.map((w, localIdx) => {
-                  const hasBreakBefore = localIdx > 0 && breaks.has(w.index)
-                  return (
-                    <span key={w.index} className="inline-flex items-center">
-                      {localIdx > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => toggleBreak(w.index)}
-                          title={hasBreakBefore ? 'Bấm để gộp cụm' : 'Bấm để tách cụm tại đây'}
-                          className={`mx-1 inline-flex h-7 min-w-[22px] items-center justify-center rounded-md font-mono text-xs font-bold transition ${
-                            hasBreakBefore
-                              ? 'bg-indigo-600 text-white shadow-xs hover:bg-rose-600'
-                              : 'bg-slate-200/60 text-slate-400 hover:bg-indigo-500/20 hover:text-indigo-500 dark:bg-slate-800 dark:text-slate-600 dark:hover:text-indigo-300'
-                          }`}
-                        >
-                          {hasBreakBefore ? '/' : '·'}
-                        </button>
-                      )}
-                      <span className="rounded px-1 text-slate-900 dark:text-slate-100">
-                        {w.display}
-                      </span>
-                    </span>
-                  )
-                })}
-              </div>
-            </div>
-          ))}
+        {/* Quick Presets & Pause Slider */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-slate-50/80 px-5 py-2.5 text-xs dark:border-slate-800 dark:bg-[#0B0F19]/60">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 font-medium text-slate-500 dark:text-slate-400">Chia nhanh:</span>
+            {PRESET_BUTTONS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => applyPreset(p.id)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 transition hover:border-sky-400 hover:bg-sky-50 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-sky-500 dark:hover:text-sky-300"
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          <label className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
+            <span className="font-medium">Khoảng ngắt audio:</span>
+            <input
+              type="range"
+              min={200}
+              max={1000}
+              step={50}
+              value={pauseMs}
+              onChange={(e) => setPauseMs(Number(e.target.value))}
+              className="h-1 w-24 cursor-pointer accent-sky-500"
+            />
+            <span className="w-12 font-mono text-[11px] font-semibold">{pauseMs}ms</span>
+          </label>
         </div>
 
+        {/* Sentence & Chunk Visual Editor */}
+        <div className="flex-1 space-y-4 overflow-y-auto p-5">
+          {sentences.map(([sIdx, sentWords]) => {
+            // Group words in this sentence by current `breaks` state
+            const sentChunks: WordToken[][] = []
+            for (const w of sentWords) {
+              if (sentChunks.length === 0 || breaks.has(w.index)) {
+                sentChunks.push([w])
+              } else {
+                sentChunks[sentChunks.length - 1].push(w)
+              }
+            }
+
+            return (
+              <div
+                key={sIdx}
+                className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-[#0B0F19]/60"
+              >
+                <div className="mb-2.5 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    Câu {sIdx + 1} · {sentChunks.length} cụm ({sentWords.length} từ)
+                  </span>
+                  {sentChunks.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => mergeSentence(sentWords)}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                    >
+                      <Merge className="h-3 w-3" />
+                      <span>Gộp câu này</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-y-2.5 text-base leading-relaxed">
+                  {sentChunks.map((chunkWords, cLocalIdx) => {
+                    const chunkKey = `${sIdx}-${chunkWords[0].index}`
+                    const isPlaying = playingChunkKey === chunkKey
+                    const pillBg =
+                      cLocalIdx % 2 === 0
+                        ? 'border-sky-500/30 bg-sky-500/10 dark:border-sky-400/25 dark:bg-sky-400/10'
+                        : 'border-amber-500/30 bg-amber-500/10 dark:border-amber-400/25 dark:bg-amber-400/10'
+
+                    return (
+                      <span key={chunkKey} className="inline-flex items-center">
+                        {cLocalIdx > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => toggleBreak(chunkWords[0].index)}
+                            title="Bấm để gộp 2 cụm này lại"
+                            className="mx-1.5 inline-flex h-7 min-w-[24px] items-center justify-center rounded-md bg-sky-600 font-mono text-xs font-bold text-white shadow-xs transition hover:bg-rose-600"
+                          >
+                            /
+                          </button>
+                        )}
+
+                        <span
+                          className={`inline-flex flex-wrap items-center gap-y-1 rounded-xl border px-2 py-1 ${pillBg}`}
+                        >
+                          {audioUrl && (
+                            <button
+                              type="button"
+                              onClick={() => handlePreviewChunk(chunkKey, chunkWords)}
+                              title={isPlaying ? 'Dừng nghe thử' : 'Nghe thử cụm này'}
+                              className={`mr-1 inline-flex h-6 w-6 items-center justify-center rounded-lg transition ${
+                                isPlaying
+                                  ? 'bg-sky-600 text-white'
+                                  : 'bg-white/80 text-slate-600 hover:bg-sky-500 hover:text-white dark:bg-slate-800 dark:text-slate-300'
+                              }`}
+                            >
+                              {isPlaying ? (
+                                <Square className="h-2.5 w-2.5 fill-current" />
+                              ) : (
+                                <Volume2 className="h-3 w-3" />
+                              )}
+                            </button>
+                          )}
+
+                          {chunkWords.map((w, wLocalIdx) => (
+                            <span key={w.index} className="inline-flex items-center">
+                              {wLocalIdx > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleBreak(w.index)}
+                                  title="Bấm để tách cụm tại đây"
+                                  className="mx-0.5 inline-flex h-6 min-w-[18px] items-center justify-center rounded font-mono text-xs font-bold text-slate-400 transition hover:bg-sky-600 hover:text-white dark:text-slate-500"
+                                >
+                                  ·
+                                </button>
+                              )}
+                              <span className="px-0.5 text-slate-900 dark:text-slate-100">
+                                {w.display}
+                              </span>
+                            </span>
+                          ))}
+
+                          <span className="ml-1.5 rounded bg-black/5 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-500 dark:bg-white/10 dark:text-slate-400">
+                            {chunkWords.length} từ
+                          </span>
+                        </span>
+                      </span>
+                    )
+                  })}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+
+        {/* Footer Actions */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-5 py-3.5 dark:border-slate-800">
           <button
             type="button"
-            onClick={() => onApply(null)}
+            onClick={() => {
+              stopPreview()
+              onApplyWithAudio(null, pauseMs)
+            }}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span>Khôi phục tự động (spaCy)</span>
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => {
+                stopPreview()
+                onClose()
+              }}
               className="rounded-xl px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               Huỷ
             </button>
             <button
               type="button"
-              onClick={() => onApply(Array.from(breaks).sort((a, b) => a - b))}
-              className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-500"
+              onClick={() => {
+                stopPreview()
+                onApplyInstant(sortedBreaks, pauseMs)
+              }}
+              title="Cập nhật ngay hiển thị chia cụm & chế độ Nghe từng chunk không cần đợi tạo lại audio"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/50 bg-sky-500/15 px-3.5 py-2 text-xs font-semibold text-sky-700 transition hover:bg-sky-500/25 dark:text-sky-200"
             >
-              Áp dụng &amp; cập nhật audio
+              <Check className="h-3.5 w-3.5" />
+              <span>Lưu nhanh (tức thì)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                stopPreview()
+                onApplyWithAudio(sortedBreaks, pauseMs)
+              }}
+              title="Tạo lại file audio có chèn khoảng lặng thật giữa các cụm vừa chỉnh"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-500"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Áp dụng &amp; tạo audio ngắt</span>
             </button>
           </div>
         </div>

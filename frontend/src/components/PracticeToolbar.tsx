@@ -215,6 +215,18 @@ export const PracticeToolbar = memo(function PracticeToolbar({
             Tách cụm (Chunk)
           </button>
 
+          {canEditChunks && (
+            <button
+              type="button"
+              onClick={onOpenChunkEditor}
+              title="Mở trình chỉnh sửa chia cụm: tách/gộp từng từ, chia nhanh theo số từ, nghe thử cụm"
+              className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 font-medium text-sky-700 transition hover:bg-sky-500/20 dark:text-sky-300"
+            >
+              <SlidersHorizontal className="h-3 w-3" />
+              <span>Chỉnh sửa chunk</span>
+            </button>
+          )}
+
           {chunkMode && (
             <>
               <div className="inline-flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800/90">
@@ -255,17 +267,6 @@ export const PracticeToolbar = memo(function PracticeToolbar({
                 />
                 <span className="w-11 font-mono text-[11px]">{chunkPauseMs}ms</span>
               </label>
-
-              {canEditChunks && (
-                <button
-                  type="button"
-                  onClick={onOpenChunkEditor}
-                  className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/10 px-2 py-1 font-medium text-sky-700 hover:bg-sky-500/20 dark:text-sky-300"
-                >
-                  <SlidersHorizontal className="h-3 w-3" />
-                  <span>Sửa cụm</span>
-                </button>
-              )}
             </>
           )}
         </div>

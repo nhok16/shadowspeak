@@ -5,6 +5,7 @@ import {
   Crosshair,
   Database,
   Radio,
+  Scissors,
   Sparkles,
 } from 'lucide-react'
 import type { ChunkDisplayStyle, IpaDisplayMode, SynthesizeResponse, WordToken } from '../types'
@@ -31,6 +32,7 @@ interface TeleprompterViewProps {
   onWordClick: (wordIndex: number) => void
   onSpeakWord: (word: WordToken) => void
   onLoadSample: () => void
+  onOpenChunkEditor: () => void
 }
 
 interface SentenceBlock {
@@ -75,6 +77,7 @@ export const TeleprompterView = memo(function TeleprompterView({
   onWordClick,
   onSpeakWord,
   onLoadSample,
+  onOpenChunkEditor,
 }: TeleprompterViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const wordRefs = useRef<Map<number, HTMLSpanElement>>(new Map())
@@ -294,6 +297,15 @@ export const TeleprompterView = memo(function TeleprompterView({
           <span className="text-slate-400 dark:text-slate-500">
             {result.words.length} từ · {result.sentences.length} câu · {result.chunks.length} cụm
           </span>
+          <button
+            type="button"
+            onClick={onOpenChunkEditor}
+            title="Chỉnh sửa chia cụm (Chunk)"
+            className="inline-flex items-center gap-1 rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-700 transition hover:bg-sky-500/20 dark:text-sky-300"
+          >
+            <Scissors className="h-3 w-3" />
+            <span>Sửa chunk</span>
+          </button>
         </div>
 
         <div className="flex items-center gap-4 text-slate-600 dark:text-slate-300">
