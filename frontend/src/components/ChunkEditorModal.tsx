@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
   Merge,
@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react'
 import type { ChunkInfo, WordToken } from '../types'
+import { useModalDismiss } from '../hooks/useModalDismiss'
 import {
   buildPresetBreaks,
   getSentenceStartSet,
@@ -21,6 +22,7 @@ interface ChunkEditorModalProps {
   chunks: ChunkInfo[]
   audioUrl: string | null
   chunkPauseMs: number
+  onPauseMainAudio?: () => void
   onClose: () => void
   onApplyInstant: (customBreaks: number[], pauseMs: number) => void
   onApplyWithAudio: (customBreaks: number[] | null, pauseMs: number) => void
@@ -40,6 +42,7 @@ export function ChunkEditorModal({
   chunks,
   audioUrl,
   chunkPauseMs,
+  onPauseMainAudio,
   onClose,
   onApplyInstant,
   onApplyWithAudio,
@@ -49,26 +52,40 @@ export function ChunkEditorModal({
   const [breaks, setBreaks] = useState<Set<number>>(
     () => new Set(chunks.map((c) => c.start_word_idx)),
   )
+  const [activePreset, setActivePreset] = useState<ChunkPreset | null>(null)
   const [pauseMs, setPauseMs] = useState(chunkPauseMs)
   const [playingChunkKey, setPlayingChunkKey] = useState<string | null>(null)
 
   const previewAudioRef = useRef<HTMLAudioElement | null>(null)
   const stopRafRef = useRef<number | null>(null)
+  const previewReqIdRef = useRef(0)
 
-  const stopPreview = () => {
+  const stopPreview = useCallback(() => {
+    previewReqIdRef.current += 1
     if (stopRafRef.current !== null) {
       cancelAnimationFrame(stopRafRef.current)
       stopRafRef.current = null
     }
-    previewAudioRef.current?.pause()
+    if (previewAudioRef.current) {
+      previewAudioRef.current.onloadedmetadata = null
+      previewAudioRef.current.onended = null
+      previewAudioRef.current.pause()
+    }
     setPlayingChunkKey(null)
-  }
+  }, [])
+
+  const handleClose = useCallback(() => {
+    stopPreview()
+    onClose()
+  }, [stopPreview, onClose])
+
+  useModalDismiss(true, handleClose)
 
   useEffect(() => {
     return () => {
       stopPreview()
     }
-  }, [])
+  }, [stopPreview])
 
   const sentences = useMemo(() => {
     const map = new Map<number, WordToken[]>()
@@ -82,6 +99,7 @@ export function ChunkEditorModal({
 
   const toggleBreak = (wordIdx: number) => {
     if (sentenceStarts.has(wordIdx)) return // Sentence starts always start a chunk
+    setActivePreset(null)
     setBreaks((prev) => {
       const next = new Set(prev)
       if (next.has(wordIdx)) next.delete(wordIdx)
@@ -92,6 +110,7 @@ export function ChunkEditorModal({
 
   const mergeSentence = (sentWords: WordToken[]) => {
     if (sentWords.length <= 1) return
+    setActivePreset(null)
     setBreaks((prev) => {
       const next = new Set(prev)
       for (let i = 1; i < sentWords.length; i++) {
@@ -102,6 +121,7 @@ export function ChunkEditorModal({
   }
 
   const applyPreset = (preset: ChunkPreset) => {
+    setActivePreset(preset)
     setBreaks(new Set(buildPresetBreaks(words, preset)))
   }
 
@@ -112,6 +132,9 @@ export function ChunkEditorModal({
       return
     }
     stopPreview()
+    onPauseMainAudio?.()
+
+    const reqId = ++previewReqIdRef.current
     if (!previewAudioRef.current) {
       previewAudioRef.current = new Audio()
     }
@@ -122,23 +145,39 @@ export function ChunkEditorModal({
     const startSec = chunkWords[0].start_ms / 1000
     const endSec = (chunkWords[chunkWords.length - 1].end_ms + 40) / 1000
 
+    setPlayingChunkKey(chunkKey)
+
     const startPlayback = () => {
+      if (previewReqIdRef.current !== reqId) return
       audio.currentTime = startSec
-      setPlayingChunkKey(chunkKey)
-      void audio.play().catch(() => setPlayingChunkKey(null))
-      const watch = () => {
-        if (!previewAudioRef.current || previewAudioRef.current.paused) {
-          setPlayingChunkKey(null)
-          return
-        }
-        if (previewAudioRef.current.currentTime >= endSec) {
-          previewAudioRef.current.pause()
-          setPlayingChunkKey(null)
-          return
-        }
-        stopRafRef.current = requestAnimationFrame(watch)
+      audio.onended = () => {
+        if (previewReqIdRef.current === reqId) setPlayingChunkKey(null)
       }
-      stopRafRef.current = requestAnimationFrame(watch)
+      void audio
+        .play()
+        .then(() => {
+          if (previewReqIdRef.current !== reqId) {
+            audio.pause()
+            return
+          }
+          const watch = () => {
+            if (previewReqIdRef.current !== reqId) return
+            if (!previewAudioRef.current || previewAudioRef.current.paused) {
+              setPlayingChunkKey(null)
+              return
+            }
+            if (previewAudioRef.current.currentTime >= endSec) {
+              previewAudioRef.current.pause()
+              setPlayingChunkKey(null)
+              return
+            }
+            stopRafRef.current = requestAnimationFrame(watch)
+          }
+          stopRafRef.current = requestAnimationFrame(watch)
+        })
+        .catch(() => {
+          if (previewReqIdRef.current === reqId) setPlayingChunkKey(null)
+        })
     }
 
     if (audio.readyState >= 1) {
@@ -155,7 +194,15 @@ export function ChunkEditorModal({
   const sortedBreaks = useMemo(() => Array.from(breaks).sort((a, b) => a - b), [breaks])
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Chỉnh sửa chia cụm (Chunk)"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleClose()
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+    >
       <div className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#121826]">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
@@ -175,7 +222,7 @@ export function ChunkEditorModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Đóng cửa sổ sửa chunk"
             className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
           >
@@ -187,16 +234,24 @@ export function ChunkEditorModal({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-slate-50/80 px-5 py-2.5 text-xs dark:border-slate-800 dark:bg-[#0B0F19]/60">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 font-medium text-slate-500 dark:text-slate-400">Chia nhanh:</span>
-            {PRESET_BUTTONS.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => applyPreset(p.id)}
-                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 transition hover:border-sky-400 hover:bg-sky-50 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-sky-500 dark:hover:text-sky-300"
-              >
-                {p.label}
-              </button>
-            ))}
+            {PRESET_BUTTONS.map((p) => {
+              const isSelected = activePreset === p.id
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => applyPreset(p.id)}
+                  className={`rounded-lg border px-2.5 py-1 font-medium transition ${
+                    isSelected
+                      ? 'border-sky-500 bg-sky-600 text-white shadow-xs'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-sky-400 hover:bg-sky-50 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-sky-500 dark:hover:bg-sky-500/20 dark:hover:text-sky-200'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              )
+            })}
           </div>
 
           <label className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
@@ -340,10 +395,7 @@ export function ChunkEditorModal({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                stopPreview()
-                onClose()
-              }}
+              onClick={handleClose}
               className="rounded-xl px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               Huỷ

@@ -64,6 +64,8 @@ export function useAudioSync(
   const chunkWaitModeRef = useRef(chunkWaitMode)
   const activeChunkTargetRef = useRef<number>(0)
   const waitingChunkRef = useRef<number | null>(null)
+  const stopAtMsRef = useRef<number | null>(null)
+  const fallbackDurationRef = useRef<number>(fallbackDurationMs)
   const lastReportedTimeMsRef = useRef<number>(-1000)
 
   wordsRef.current = words
@@ -74,6 +76,7 @@ export function useAudioSync(
   chunkStepModeRef.current = chunkStepMode
   chunkWaitModeRef.current = chunkWaitMode
   waitingChunkRef.current = waitingChunkIndex
+  fallbackDurationRef.current = fallbackDurationMs
 
   useEffect(() => {
     setDurationMs(fallbackDurationMs)
@@ -116,6 +119,7 @@ export function useAudioSync(
         return
       }
       clearChunkWait()
+      stopAtMsRef.current = null
       activeChunkTargetRef.current = chunkIdx
       lockedSentenceRef.current = targetChunk.sentence_index
       audio.currentTime = targetChunk.start_ms / 1000
@@ -175,6 +179,18 @@ export function useAudioSync(
 
     const ms = Math.round(audio.currentTime * 1000)
 
+    // One-shot reference sentence preview stop boundary (e.g. "Nghe mẫu" in ShadowRecorderPanel)
+    if (stopAtMsRef.current !== null && ms >= stopAtMsRef.current) {
+      const stopTarget = stopAtMsRef.current
+      stopAtMsRef.current = null
+      audio.pause()
+      stopRaf()
+      lastReportedTimeMsRef.current = stopTarget
+      setCurrentTimeMs(Math.min(stopTarget, durationMs || stopTarget))
+      setIsPlaying(false)
+      return
+    }
+
     // Chunk-by-chunk shadowing pause right at end of current chunk
     if (chunkStepModeRef.current && chunksRef.current.length > 0 && waitingChunkRef.current === null) {
       const targetChunk = chunksRef.current[activeChunkTargetRef.current]
@@ -214,7 +230,7 @@ export function useAudioSync(
     if (!audio.paused && !audio.ended) {
       rafRef.current = requestAnimationFrame(tick)
     }
-  }, [startChunkWait])
+  }, [startChunkWait, stopRaf, durationMs])
 
   const startRaf = useCallback(() => {
     stopRaf()
@@ -230,10 +246,12 @@ export function useAudioSync(
       startRaf()
     }
     const onPause = () => {
+      stopAtMsRef.current = null
       setIsPlaying(false)
       stopRaf()
     }
     const onEnded = () => {
+      stopAtMsRef.current = null
       if (chunkStepModeRef.current && chunksRef.current.length > 0) {
         const lastIdx = chunksRef.current.length - 1
         if (waitingChunkRef.current === null && activeChunkTargetRef.current === lastIdx) {
@@ -254,15 +272,22 @@ export function useAudioSync(
       stopRaf()
     }
     const onLoadedMetadata = () => {
-      if (Number.isFinite(audio.duration) && audio.duration > 0) {
-        setDurationMs(Math.round(audio.duration * 1000))
+      const realDurationMs =
+        Number.isFinite(audio.duration) && audio.duration > 0
+          ? Math.round(audio.duration * 1000)
+          : fallbackDurationRef.current
+      if (realDurationMs > 0) {
+        setDurationMs(realDurationMs)
       }
       const swap = pendingSwapRef.current
       if (swap) {
         pendingSwapRef.current = null
-        audio.currentTime = Math.min(swap.targetMs / 1000, Math.max(0, audio.duration - 0.05))
-        setCurrentTimeMs(swap.targetMs)
-        const wIdx = findWordIndexAtTime(wordsRef.current, swap.targetMs)
+        const maxSeekMs = realDurationMs > 50 ? realDurationMs - 50 : realDurationMs
+        const clampedMs = Math.max(0, Math.min(swap.targetMs, maxSeekMs))
+        audio.currentTime = clampedMs / 1000
+        lastReportedTimeMsRef.current = clampedMs
+        setCurrentTimeMs(clampedMs)
+        const wIdx = findWordIndexAtTime(wordsRef.current, clampedMs)
         activeWordRef.current = wIdx
         setActiveWordIndex(wIdx)
         if (wIdx >= 0 && wordsRef.current[wIdx]) {
@@ -291,6 +316,7 @@ export function useAudioSync(
 
   useEffect(() => {
     clearChunkWait()
+    stopAtMsRef.current = null
     if (!audioUrl) {
       setIsPlaying(false)
       setCurrentTimeMs(0)
@@ -311,11 +337,21 @@ export function useAudioSync(
     if (!chunkStepMode) clearChunkWait()
   }, [chunkStepMode, clearChunkWait])
 
+  const pause = useCallback(() => {
+    clearChunkWait()
+    stopAtMsRef.current = null
+    const audio = audioRef.current
+    if (audio && !audio.paused) {
+      audio.pause()
+    }
+  }, [clearChunkWait])
+
   const seekToMs = useCallback(
     (ms: number, autoPlay?: boolean) => {
       const audio = audioRef.current
       if (!audio) return
       clearChunkWait()
+      stopAtMsRef.current = null
       const clamped = Math.max(0, Math.min(ms, durationMs || ms))
       audio.currentTime = clamped / 1000
       lastReportedTimeMsRef.current = clamped
@@ -373,6 +409,7 @@ export function useAudioSync(
       return
     }
 
+    stopAtMsRef.current = null
     if (audio.paused) {
       if (audio.ended) {
         audio.currentTime = 0
@@ -425,6 +462,32 @@ export function useAudioSync(
     }
   }, [seekToMs])
 
+  const playCurrentSentenceOnce = useCallback(() => {
+    const audio = audioRef.current
+    if (!audio || sentencesRef.current.length === 0) return
+    const curIdx =
+      activeWordRef.current >= 0
+        ? wordsRef.current[activeWordRef.current]?.sentence_index ?? 0
+        : 0
+    const sent = sentencesRef.current[curIdx]
+    if (!sent) return
+    clearChunkWait()
+    lockedSentenceRef.current = curIdx
+    const firstWord = wordsRef.current[sent.start_word_idx]
+    if (firstWord) activeChunkTargetRef.current = firstWord.chunk_index
+    const clampedStart = Math.max(0, Math.min(sent.start_ms, durationMs || sent.start_ms))
+    audio.currentTime = clampedStart / 1000
+    lastReportedTimeMsRef.current = clampedStart
+    setCurrentTimeMs(clampedStart)
+    activeWordRef.current = sent.start_word_idx
+    setActiveWordIndex(sent.start_word_idx)
+    stopAtMsRef.current = sent.end_ms + 30
+    void audio.play().catch(() => {
+      stopAtMsRef.current = null
+      setIsPlaying(false)
+    })
+  }, [clearChunkWait, durationMs])
+
   const toggleLoopSentence = useCallback(() => {
     setLoopSentence((prev) => {
       const next = !prev
@@ -450,9 +513,17 @@ export function useAudioSync(
         audio.readyState >= 1
       ) {
         pendingSwapRef.current = null
-        audio.currentTime = Math.min(targetMs / 1000, Math.max(0, (audio.duration || 9999) - 0.05))
-        setCurrentTimeMs(targetMs)
-        const wIdx = findWordIndexAtTime(wordsRef.current, targetMs)
+        stopAtMsRef.current = null
+        const realDurationMs =
+          Number.isFinite(audio.duration) && audio.duration > 0
+            ? Math.round(audio.duration * 1000)
+            : fallbackDurationRef.current
+        const maxSeekMs = realDurationMs > 50 ? realDurationMs - 50 : realDurationMs
+        const clampedMs = Math.max(0, Math.min(targetMs, maxSeekMs))
+        audio.currentTime = clampedMs / 1000
+        lastReportedTimeMsRef.current = clampedMs
+        setCurrentTimeMs(clampedMs)
+        const wIdx = findWordIndexAtTime(wordsRef.current, clampedMs)
         activeWordRef.current = wIdx
         setActiveWordIndex(wIdx)
         if (wIdx >= 0 && wordsRef.current[wIdx]) {
@@ -481,11 +552,13 @@ export function useAudioSync(
     waitingChunkIndex,
     waitRemainingMs,
     waitTotalMs,
+    pause,
     togglePlay,
     seekToMs,
     seekToWord,
     jumpSentence,
     replayCurrentSentence,
+    playCurrentSentenceOnce,
     toggleLoopSentence,
     scheduleSwapAtWord,
     advanceFromChunkWait,

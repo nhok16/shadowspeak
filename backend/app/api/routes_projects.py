@@ -68,9 +68,15 @@ async def create_project(req: ProjectCreateRequest) -> dict[str, Any]:
 
 @router.patch("/{project_id}")
 async def update_project(project_id: str, req: ProjectUpdateRequest) -> dict[str, Any]:
+    clean_title: str | None = None
+    if req.title is not None:
+        clean_title = req.title.strip()
+        if not clean_title:
+            raise HTTPException(status_code=422, detail="Tên bài luyện không được để trống.")
+
     updated = update_project_db(
         project_id=project_id,
-        title=req.title.strip() if req.title is not None else None,
+        title=clean_title,
         original_text=req.original_text.strip() if req.original_text is not None else None,
         normalized_text=req.normalized_text.strip() if req.normalized_text is not None else None,
         settings=req.settings,

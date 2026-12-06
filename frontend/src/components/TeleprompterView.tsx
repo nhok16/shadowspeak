@@ -212,34 +212,40 @@ export const TeleprompterView = memo(function TeleprompterView({
             ? 'rounded-xl bg-sky-500/15 px-1.5 py-0.5 ring-2 ring-sky-400/70'
             : ''
 
+      const isLastChunk = localIdx === precomputedChunks.length - 1
       return (
         <span
           key={cg.chunkIndex}
           className={`inline-flex flex-wrap items-baseline gap-x-1.5 gap-y-2 ${tintClass}`}
         >
-          {localIdx > 0 && chunkDisplayStyle === 'slash' && (
-            <span
-              aria-hidden="true"
-              className="mx-1 select-none font-mono text-[0.75em] font-bold text-sky-500/80 dark:text-sky-400/80"
-            >
-              /
-            </span>
-          )}
-          {cg.words.map((word) => (
-            <WordTokenSpan
-              key={word.index}
-              word={word}
-              isActive={word.index === activeWordIndex}
-              isPast={activeWordIndex >= 0 && word.index < activeWordIndex}
-              ipaMode={ipaMode}
-              showWordStress={showWordStress}
-              showSentenceStress={showSentenceStress}
-              showFinalConsonants={showFinalConsonants}
-              registerWordRef={registerWordRef}
-              onWordClick={onWordClick}
-              onSpeakWord={onSpeakWord}
-            />
-          ))}
+          {cg.words.map((word, wIdx) => {
+            const showTrailingSlash =
+              !isLastChunk && chunkDisplayStyle === 'slash' && wIdx === cg.words.length - 1
+            return (
+              <span key={word.index} className="inline-flex items-baseline">
+                <WordTokenSpan
+                  word={word}
+                  isActive={word.index === activeWordIndex}
+                  isPast={activeWordIndex >= 0 && word.index < activeWordIndex}
+                  ipaMode={ipaMode}
+                  showWordStress={showWordStress}
+                  showSentenceStress={showSentenceStress}
+                  showFinalConsonants={showFinalConsonants}
+                  registerWordRef={registerWordRef}
+                  onWordClick={onWordClick}
+                  onSpeakWord={onSpeakWord}
+                />
+                {showTrailingSlash && (
+                  <span
+                    aria-hidden="true"
+                    className="ml-2 mr-0.5 select-none font-mono text-[0.75em] font-bold text-sky-500/80 dark:text-sky-400/80"
+                  >
+                    /
+                  </span>
+                )}
+              </span>
+            )
+          })}
         </span>
       )
     })
@@ -354,8 +360,8 @@ export const TeleprompterView = memo(function TeleprompterView({
         <div
           className="mx-auto max-w-3xl"
           style={{
-            paddingTop: '12vh',
-            paddingBottom: '40vh',
+            paddingTop: '5vh',
+            paddingBottom: '34vh',
             fontSize: `${fontSize}px`,
             lineHeight: ipaMode === 'ruby' ? Math.max(lineHeight, 2.05) : lineHeight,
           }}

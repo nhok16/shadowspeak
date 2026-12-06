@@ -79,14 +79,29 @@ export const WordTokenSpan = memo(function WordTokenSpan({
   const fc = showFinalConsonants ? word.final_consonant : null
   const stressedSpan = showWordStress ? word.stressed_span : null
 
+  const { mainText, trailingPunct } = useMemo(() => {
+    if (
+      fc?.suffix_ipa &&
+      fc.letters_end > 0 &&
+      fc.letters_end < word.display.length &&
+      /^[^A-Za-z0-9]+$/.test(word.display.slice(fc.letters_end))
+    ) {
+      return {
+        mainText: word.display.slice(0, fc.letters_end),
+        trailingPunct: word.display.slice(fc.letters_end),
+      }
+    }
+    return { mainText: word.display, trailingPunct: '' }
+  }, [word.display, fc])
+
   const segments = useMemo(
     () =>
       segmentWordDisplay(
-        word.display,
+        mainText,
         stressedSpan,
         fc ? [fc.letters_start, fc.letters_end] : null,
       ),
-    [word.display, stressedSpan, fc],
+    [mainText, stressedSpan, fc],
   )
 
   const handleRef = useCallback(
@@ -96,18 +111,21 @@ export const WordTokenSpan = memo(function WordTokenSpan({
     [registerWordRef, word.index],
   )
 
-  // Sentence stress visual weight
+  // Sentence stress visual weight (avoid stacking opacity on isPast so Light Mode stays legible)
+  const isUnstressedFunc = showSentenceStress && !word.is_content_word
   const sentenceStressClass = showSentenceStress
     ? word.is_content_word
       ? 'font-semibold'
-      : 'font-normal opacity-55'
+      : 'font-normal'
     : ''
 
   const containerStateClass = isActive
     ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/30 dark:bg-indigo-500'
     : isPast
-      ? 'text-slate-400 opacity-55 hover:bg-slate-100 hover:opacity-95 dark:text-slate-500 dark:hover:bg-slate-800/80'
-      : 'text-slate-900 hover:bg-indigo-500/10 dark:text-slate-100 dark:hover:bg-indigo-400/15'
+      ? 'text-slate-500/80 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-500 dark:hover:bg-slate-800/80 dark:hover:text-slate-200'
+      : isUnstressedFunc
+        ? 'text-slate-600 hover:bg-indigo-500/10 dark:text-slate-400 dark:hover:bg-indigo-400/15'
+        : 'text-slate-900 hover:bg-indigo-500/10 dark:text-slate-100 dark:hover:bg-indigo-400/15'
 
   const tooltip = [
     `${(word.start_ms / 1000).toFixed(2)}s`,
@@ -125,9 +143,10 @@ export const WordTokenSpan = memo(function WordTokenSpan({
         data-word-idx={word.index}
         onClick={() => onWordClick(word.index)}
         title={tooltip}
+        aria-label={word.display}
         className={`relative inline-flex cursor-pointer items-baseline rounded-lg px-1 py-0.5 transition-colors duration-100 ${containerStateClass} ${sentenceStressClass}`}
       >
-        <span>
+        <span aria-hidden="true">
           {segments.map((seg, idx) => {
             const finalClass = seg.isFinal && fc
               ? `${isActive ? CATEGORY_ACTIVE_CLASS[fc.category] : CATEGORY_TEXT_CLASS[fc.category]} ${
@@ -137,7 +156,9 @@ export const WordTokenSpan = memo(function WordTokenSpan({
             const stressClass = seg.isStressed
               ? isActive
                 ? 'font-extrabold underline decoration-white/60 underline-offset-2'
-                : 'font-extrabold text-slate-950 dark:text-white'
+                : isPast
+                  ? 'font-bold'
+                  : 'font-extrabold text-slate-950 dark:text-white'
               : ''
             return (
               <span key={idx} className={`${stressClass} ${finalClass}`.trim()}>
@@ -147,9 +168,10 @@ export const WordTokenSpan = memo(function WordTokenSpan({
           })}
         </span>
 
-        {/* Small suffix badge for -s/-es and -ed pronunciation */}
+        {/* Small suffix badge for -s/-es and -ed pronunciation, placed before trailing punctuation */}
         {fc?.suffix_ipa && (
           <span
+            aria-hidden="true"
             className={`ml-0.5 -translate-y-1.5 rounded border px-1 py-0 font-mono text-[10px] leading-[1.35] font-semibold ${
               isActive
                 ? 'border-white/40 bg-white/20 text-white'
@@ -160,6 +182,8 @@ export const WordTokenSpan = memo(function WordTokenSpan({
           </span>
         )}
 
+        {trailingPunct && <span aria-hidden="true">{trailingPunct}</span>}
+
         {/* Quick hover button to hear slow isolated word pronunciation */}
         <button
           type="button"
@@ -167,22 +191,25 @@ export const WordTokenSpan = memo(function WordTokenSpan({
             e.stopPropagation()
             onSpeakWord(word)
           }}
+          aria-label={`Nghe riêng từ ${word.display}`}
           title={`Nghe riêng từ "${word.display}" (đọc chậm)`}
           className="pointer-events-none absolute -top-3.5 right-0 z-20 inline-flex h-5 w-5 items-center justify-center rounded-full bg-slate-900/90 text-white opacity-0 shadow-sm transition group-hover/word:pointer-events-auto group-hover/word:opacity-100 hover:bg-indigo-600 dark:bg-indigo-500"
         >
           <Volume2 className="h-3 w-3" />
         </button>
       </span>
+      <span className="sr-only">{word.display} </span>
 
       {/* Ruby IPA stacked neatly under the word */}
       {ipaMode === 'ruby' && word.ipa && (
         <span
-          className={`mt-0.5 select-none font-mono text-[0.44em] leading-tight tracking-tight ${
+          aria-hidden="true"
+          className={`mt-0.5 max-w-[9.5rem] select-none whitespace-normal break-words text-center font-mono text-[0.44em] leading-tight tracking-tight ${
             isActive
-              ? 'font-semibold text-indigo-500 dark:text-indigo-300'
+              ? 'font-semibold text-indigo-600 dark:text-indigo-300'
               : isPast
-                ? 'text-slate-400/60 dark:text-slate-600'
-                : 'text-slate-500 dark:text-slate-400'
+                ? 'text-slate-500/75 dark:text-slate-500'
+                : 'text-slate-600 dark:text-slate-400'
           }`}
         >
           {word.ipa}

@@ -42,12 +42,14 @@ interface ShadowRecorderPanelProps {
   targetLabel: string
   targetText: string
   onPlayReference: () => void
+  onPauseMainAudio?: () => void
 }
 
 export const ShadowRecorderPanel = memo(function ShadowRecorderPanel({
   targetLabel,
   targetText,
   onPlayReference,
+  onPauseMainAudio,
 }: ShadowRecorderPanelProps) {
   const [isRecording, setIsRecording] = useState(false)
   const [elapsedSec, setElapsedSec] = useState(0)
@@ -65,6 +67,11 @@ export const ShadowRecorderPanel = memo(function ShadowRecorderPanel({
   const timerRef = useRef<number | null>(null)
   const playbackRef = useRef<HTMLAudioElement | null>(null)
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
+  const recordedUrlRef = useRef<string | null>(null)
+  const isRecordingRef = useRef(false)
+
+  recordedUrlRef.current = recordedUrl
+  isRecordingRef.current = isRecording
 
   const hasSpeechApi = typeof window !== 'undefined' && getSpeechRecognitionCtor() !== null
 
@@ -92,17 +99,28 @@ export const ShadowRecorderPanel = memo(function ShadowRecorderPanel({
     setLevel(0)
   }
 
+  // Clear stale recognized transcript when user switches to a different sentence/chunk
+  useEffect(() => {
+    if (!isRecordingRef.current) {
+      setTranscript('')
+    }
+  }, [targetText])
+
+  // Clean up handles and blob URL strictly on component unmount
   useEffect(() => {
     return () => {
       cleanupRecordingHandles()
       playbackRef.current?.pause()
-      if (recordedUrl) URL.revokeObjectURL(recordedUrl)
+      if (recordedUrlRef.current) URL.revokeObjectURL(recordedUrlRef.current)
     }
-  }, [recordedUrl])
+  }, [])
 
   const startRecording = async () => {
     setMicError(null)
     setTranscript('')
+    onPauseMainAudio?.()
+    playbackRef.current?.pause()
+    setIsPlayingSelf(false)
 
     if (!navigator.mediaDevices?.getUserMedia) {
       setMicError('Trình duyệt hiện tại không hỗ trợ ghi âm micro (yêu cầu HTTPS hoặc localhost).')
@@ -206,6 +224,7 @@ export const ShadowRecorderPanel = memo(function ShadowRecorderPanel({
       setIsPlayingSelf(false)
       return
     }
+    onPauseMainAudio?.()
     audio.src = recordedUrl
     audio.onended = () => setIsPlayingSelf(false)
     setIsPlayingSelf(true)

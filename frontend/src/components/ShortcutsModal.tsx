@@ -1,17 +1,29 @@
 import { Keyboard, X } from 'lucide-react'
+import { useModalDismiss } from '../hooks/useModalDismiss'
 
 const SHORTCUTS = [
   { keys: 'Space', desc: 'Phát / Tạm dừng (hoặc sang cụm tiếp khi đang chờ shadowing)' },
-  { keys: '← / →', desc: 'Lùi / Tới 1 câu' },
+  { keys: '← / →', desc: 'Lùi / Tới 1 câu (giữ nguyên trạng thái Pause)' },
   { keys: '↑ / ↓', desc: 'Tăng / Giảm tốc độ đọc (±0.05x)' },
-  { keys: 'R', desc: 'Lặp / Đọc lại câu hiện tại' },
+  { keys: 'R', desc: 'Đọc lại câu hiện tại' },
   { keys: 'I', desc: 'Bật / Tắt phiên âm IPA' },
   { keys: 'C', desc: 'Bật / Tắt chế độ tách cụm (Chunk)' },
+  { keys: 'Esc', desc: 'Đóng hộp thoại / ngăn kéo đang mở' },
 ]
 
 export function ShortcutsModal({ onClose }: { onClose: () => void }) {
+  useModalDismiss(true, onClose)
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Phím tắt luyện nhanh"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+    >
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#121826]">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
           <div className="flex items-center gap-2">

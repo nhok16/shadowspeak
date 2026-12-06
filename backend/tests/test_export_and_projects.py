@@ -64,6 +64,10 @@ def test_projects_sqlite_crud_roundtrip() -> None:
         assert listed.status_code == 200
         assert any(p["id"] == pid for p in listed.json())
 
+        # Empty/whitespace rename rejected (422)
+        bad_rename = client.patch(f"/api/projects/{pid}", json={"title": "   "})
+        assert bad_rename.status_code == 422
+
         # Rename
         renamed = client.patch(f"/api/projects/{pid}", json={"title": "Renamed Lesson"})
         assert renamed.status_code == 200
@@ -124,3 +128,26 @@ def test_decode_mp3_bytes_to_pcm_matches_file_decode(tmp_path) -> None:
     diff_ms = abs(len(pcm_from_pipe) - len(pcm_from_file)) / 2 / SAMPLE_RATE * 1000
     assert diff_ms <= 20.0, f"PCM duration delta too large: {diff_ms:.1f}ms"
     assert pcm_from_pipe[: len(pcm_from_file)] == pcm_from_file
+
+
+def test_upload_video_asset_validates_real_image() -> None:
+    import io
+    from PIL import Image
+
+    with TestClient(app) as client:
+        # Corrupt / spoofed PNG bytes should be rejected with 400
+        bad_resp = client.post(
+            "/api/export-video/upload-asset",
+            files={"file": ("spoofed.png", b"not-a-real-image-payload", "image/png")},
+        )
+        assert bad_resp.status_code == 400
+
+        # Valid 2x2 PNG should be accepted
+        buf = io.BytesIO()
+        Image.new("RGB", (2, 2), color=(99, 102, 241)).save(buf, format="PNG")
+        ok_resp = client.post(
+            "/api/export-video/upload-asset",
+            files={"file": ("valid.png", buf.getvalue(), "image/png")},
+        )
+        assert ok_resp.status_code == 200
+        assert ok_resp.json()["asset_id"].endswith(".png")

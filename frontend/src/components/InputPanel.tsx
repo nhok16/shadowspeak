@@ -17,6 +17,27 @@ const MAX_CHARS = 5000
 
 export const SAMPLE_PASSAGE = DEFAULT_SAMPLE_TEXT
 
+const OUTER_PUNCT_SET = new Set([',', ';', ':', '!', '?', ')', ']', '}', '"', "'", '”', '’', '(', '[', '{', '“', '‘'])
+
+function cleanDiffPair(display: string, normalized: string): [string, string] {
+  let d = display
+  let n = normalized
+  while (d.length > 1 && n.length > 1 && d[0] === n[0] && OUTER_PUNCT_SET.has(d[0])) {
+    d = d.slice(1)
+    n = n.slice(1)
+  }
+  while (
+    d.length > 1 &&
+    n.length > 1 &&
+    d[d.length - 1] === n[n.length - 1] &&
+    OUTER_PUNCT_SET.has(d[d.length - 1])
+  ) {
+    d = d.slice(0, -1)
+    n = n.slice(0, -1)
+  }
+  return [d, n]
+}
+
 interface InputPanelProps {
   text: string
   onTextChange: (value: string) => void
@@ -31,6 +52,7 @@ interface InputPanelProps {
   isSynthesizing: boolean
   onNormalize: () => void
   onSynthesize: () => void
+  onPauseMainAudio?: () => void
 }
 
 export const InputPanel = memo(function InputPanel({
@@ -47,44 +69,95 @@ export const InputPanel = memo(function InputPanel({
   isSynthesizing,
   onNormalize,
   onSynthesize,
+  onPauseMainAudio,
 }: InputPanelProps) {
   const [previewingVoice, setPreviewingVoice] = useState<string | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [libraryOpen, setLibraryOpen] = useState(false)
+  const [normExpanded, setNormExpanded] = useState(true)
   const previewAudioRef = useRef<HTMLAudioElement | null>(null)
+  const previewReqIdRef = useRef(0)
+  const libraryRef = useRef<HTMLDivElement | null>(null)
 
   const charCount = text.length
   const isOverLimit = charCount > MAX_CHARS
   const isEmpty = text.trim().length === 0
 
   useEffect(() => {
+    if (normPreview) setNormExpanded(true)
+  }, [normPreview])
+
+  useEffect(() => {
+    if (!libraryOpen) return
+    const onPointerDown = (e: MouseEvent) => {
+      if (libraryRef.current && !libraryRef.current.contains(e.target as Node)) {
+        setLibraryOpen(false)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setLibraryOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
     return () => {
-      previewAudioRef.current?.pause()
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [libraryOpen])
+
+  useEffect(() => {
+    return () => {
+      previewReqIdRef.current += 1
+      if (previewAudioRef.current) {
+        previewAudioRef.current.onended = null
+        previewAudioRef.current.onerror = null
+        previewAudioRef.current.pause()
+      }
     }
   }, [])
 
   const handlePreviewVoice = async (voice: VoiceInfo) => {
     setPreviewError(null)
+    const reqId = ++previewReqIdRef.current
+
     if (previewingVoice === voice.id) {
-      previewAudioRef.current?.pause()
+      if (previewAudioRef.current) {
+        previewAudioRef.current.onended = null
+        previewAudioRef.current.onerror = null
+        previewAudioRef.current.pause()
+      }
       setPreviewingVoice(null)
       return
     }
+
+    onPauseMainAudio?.()
     if (!previewAudioRef.current) {
       previewAudioRef.current = new Audio()
     }
     const audio = previewAudioRef.current
+    audio.onended = null
+    audio.onerror = null
     audio.pause()
     audio.src = apiUrl(voice.preview_url)
     setPreviewingVoice(voice.id)
-    audio.onended = () => setPreviewingVoice(null)
+
+    audio.onended = () => {
+      if (previewReqIdRef.current !== reqId) return
+      setPreviewingVoice(null)
+    }
     audio.onerror = () => {
+      if (previewReqIdRef.current !== reqId) return
       setPreviewingVoice(null)
       setPreviewError(`Không thể nghe thử giọng ${voice.name}. Vui lòng kiểm tra kết nối mạng.`)
     }
     try {
       await audio.play()
-    } catch {
+    } catch (err) {
+      if (previewReqIdRef.current !== reqId) return
+      if (err instanceof DOMException && err.name === 'AbortError') return
       setPreviewingVoice(null)
       setPreviewError(`Không thể phát bản nghe thử giọng ${voice.name}.`)
     }
@@ -104,10 +177,11 @@ export const InputPanel = memo(function InputPanel({
             <FileText className="h-4 w-4 text-indigo-500" />
             <span>Đoạn văn tiếng Anh</span>
           </label>
-          <div className="relative">
+          <div ref={libraryRef} className="relative">
             <button
               type="button"
               onClick={() => setLibraryOpen((o) => !o)}
+              aria-expanded={libraryOpen}
               className="inline-flex items-center gap-1 rounded-md bg-indigo-500/10 px-2.5 py-1 text-xs font-medium text-indigo-600 transition hover:bg-indigo-500/20 dark:bg-indigo-400/15 dark:text-indigo-300 dark:hover:bg-indigo-400/25"
             >
               <BookMarked className="h-3.5 w-3.5" />
@@ -116,7 +190,7 @@ export const InputPanel = memo(function InputPanel({
             </button>
 
             {libraryOpen && (
-              <div className="absolute right-0 z-30 mt-1.5 w-80 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-[#121826]">
+              <div className="absolute right-0 z-30 mt-1.5 max-h-80 w-80 max-w-[calc(100vw-2.5rem)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-[#121826]">
                 {SAMPLE_PASSAGES.map((sample) => (
                   <button
                     key={sample.id}
@@ -127,15 +201,15 @@ export const InputPanel = memo(function InputPanel({
                     }}
                     className="flex w-full flex-col rounded-lg px-2.5 py-2 text-left transition hover:bg-indigo-500/10"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-xs leading-snug font-semibold text-slate-900 dark:text-slate-100">
                         {sample.title}
                       </span>
-                      <span className="shrink-0 rounded bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-indigo-600 dark:text-indigo-300">
+                      <span className="mt-0.5 shrink-0 rounded bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-indigo-600 dark:text-indigo-300">
                         {sample.level}
                       </span>
                     </div>
-                    <span className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="mt-0.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
                       {sample.focus}
                     </span>
                   </button>
@@ -185,35 +259,49 @@ export const InputPanel = memo(function InputPanel({
               Đổi số, tiền tệ, viết tắt thành chữ để khớp 100% âm thanh &amp; chữ
             </p>
           </div>
-          <button
-            type="button"
-            disabled={isEmpty || isOverLimit || isNormalizing}
-            onClick={onNormalize}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-          >
-            {isNormalizing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Wand2 className="h-3.5 w-3.5 text-indigo-500" />
+          <div className="flex shrink-0 items-center gap-1.5">
+            {normPreview && (
+              <button
+                type="button"
+                onClick={() => setNormExpanded((v) => !v)}
+                className="rounded-lg px-2 py-1.5 text-[11px] font-medium text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                {normExpanded ? 'Thu gọn' : 'Mở rộng'}
+              </button>
             )}
-            <span>Xem chuẩn hoá</span>
-          </button>
+            <button
+              type="button"
+              disabled={isEmpty || isOverLimit || isNormalizing}
+              onClick={onNormalize}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              {isNormalizing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Wand2 className="h-3.5 w-3.5 text-indigo-500" />
+              )}
+              <span>Xem chuẩn hoá</span>
+            </button>
+          </div>
         </div>
 
-        {normPreview && (
-          <div className="mt-3 space-y-2.5 border-t border-slate-200/80 pt-3 dark:border-slate-800">
+        {normPreview && normExpanded && (
+          <div className="mt-3 max-h-44 space-y-2.5 overflow-y-auto border-t border-slate-200/80 pt-3 pr-1 dark:border-slate-800">
             {changedSpans.length > 0 ? (
               <div className="flex flex-wrap gap-1.5">
-                {changedSpans.slice(0, 12).map((sp) => (
-                  <span
-                    key={sp.index}
-                    className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-700 dark:bg-amber-400/10 dark:text-amber-300"
-                  >
-                    <span className="font-mono font-semibold">{sp.display}</span>
-                    <span className="opacity-60">→</span>
-                    <span>{sp.normalized}</span>
-                  </span>
-                ))}
+                {changedSpans.slice(0, 12).map((sp) => {
+                  const [cleanDisp, cleanNorm] = cleanDiffPair(sp.display, sp.normalized)
+                  return (
+                    <span
+                      key={sp.index}
+                      className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-700 dark:bg-amber-400/10 dark:text-amber-300"
+                    >
+                      <span className="font-mono font-semibold">{cleanDisp}</span>
+                      <span className="opacity-60">→</span>
+                      <span>{cleanNorm}</span>
+                    </span>
+                  )
+                })}
                 {changedSpans.length > 12 && (
                   <span className="text-[11px] text-slate-400">
                     +{changedSpans.length - 12} mục khác
@@ -238,7 +326,7 @@ export const InputPanel = memo(function InputPanel({
                 id="normalized-edit"
                 value={editedNormalized}
                 onChange={(e) => onEditedNormalizedChange(e.target.value)}
-                rows={3}
+                rows={2}
                 className="w-full resize-y rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs leading-relaxed text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-700/80 dark:bg-[#121826] dark:text-slate-200"
               />
             </div>
@@ -274,22 +362,21 @@ export const InputPanel = memo(function InputPanel({
               return (
                 <div
                   key={v.id}
-                  onClick={() => onSelectVoice(v.id)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      onSelectVoice(v.id)
-                    }
-                  }}
-                  className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 transition ${
+                  className={`group flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition ${
                     selected
                       ? 'border-indigo-500 bg-indigo-50/80 ring-1 ring-indigo-500/30 dark:border-indigo-400/80 dark:bg-indigo-500/15'
                       : 'border-slate-200/80 bg-slate-50/60 hover:border-slate-300 dark:border-slate-800 dark:bg-[#0B0F19]/50 dark:hover:border-slate-700'
                   }`}
                 >
-                  <div className="min-w-0">
+                  <button
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => {
+                      setPreviewError(null)
+                      onSelectVoice(v.id)
+                    }}
+                    className="min-w-0 flex-1 cursor-pointer text-left focus:outline-none"
+                  >
                     <div className="flex items-center gap-1.5">
                       <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-slate-700 dark:bg-slate-700/80 dark:text-slate-200">
                         {v.accent}
@@ -301,15 +388,13 @@ export const InputPanel = memo(function InputPanel({
                     <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
                       {v.description_vi}
                     </p>
-                  </div>
+                  </button>
 
                   <button
                     type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      void handlePreviewVoice(v)
-                    }}
-                    title="Nghe thử giọng này"
+                    onClick={() => void handlePreviewVoice(v)}
+                    title={playingPreview ? `Dừng nghe thử ${v.name}` : `Nghe thử giọng ${v.name}`}
+                    aria-label={playingPreview ? `Dừng nghe thử ${v.name}` : `Nghe thử giọng ${v.name}`}
                     className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
                       playingPreview
                         ? 'bg-indigo-600 text-white'
@@ -343,7 +428,10 @@ export const InputPanel = memo(function InputPanel({
       <button
         type="button"
         disabled={isEmpty || isOverLimit || isSynthesizing || !selectedVoice}
-        onClick={onSynthesize}
+        onClick={() => {
+          setPreviewError(null)
+          onSynthesize()
+        }}
         className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white shadow-sm shadow-indigo-500/25 transition hover:bg-indigo-500 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
       >
         {isSynthesizing ? (

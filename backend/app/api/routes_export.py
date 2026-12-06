@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import io
 import uuid
 from typing import Literal
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
+from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel
 
 from app.config import AUDIO_DIR, EXPORT_DIR, UPLOAD_DIR
@@ -47,6 +49,15 @@ async def upload_video_asset(file: UploadFile = File(...)) -> dict[str, str]:
             status_code=400,
             detail="Ảnh trống hoặc vượt quá giới hạn 10MB.",
         )
+
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            img.verify()
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Tệp tải lên không phải là ảnh PNG/JPG/WEBP hợp lệ.",
+        ) from exc
 
     asset_id = f"{uuid.uuid4().hex[:16]}{ext}"
     (UPLOAD_DIR / asset_id).write_bytes(data)

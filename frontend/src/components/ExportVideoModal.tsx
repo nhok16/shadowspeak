@@ -17,6 +17,7 @@ import {
   startExportVideo,
   uploadVideoAsset,
 } from '../api/client'
+import { useModalDismiss } from '../hooks/useModalDismiss'
 import type {
   AspectRatio,
   ChunkDisplayStyle,
@@ -86,21 +87,44 @@ export function ExportVideoModal({
   const [error, setError] = useState<string | null>(null)
   const [subBusy, setSubBusy] = useState<string | null>(null)
 
+  const jobId = job?.job_id ?? null
+  const jobStatus = job?.status ?? null
+  const isExporting = jobStatus === 'queued' || jobStatus === 'running'
+
+  useModalDismiss(!isExporting, onClose)
+
   useEffect(() => {
-    if (!job || (job.status !== 'queued' && job.status !== 'running')) return
+    if (!jobId || (jobStatus !== 'queued' && jobStatus !== 'running')) return
+    let active = true
+    let failCount = 0
+
     const timer = window.setInterval(async () => {
       try {
-        const next = await getExportVideoStatus(job.job_id)
+        const next = await getExportVideoStatus(jobId)
+        if (!active) return
+        failCount = 0
         setJob(next)
         if (next.status === 'failed' && next.error) {
           setError(next.error)
         }
       } catch (err) {
+        if (!active) return
+        failCount += 1
         setError(err instanceof Error ? err.message : 'Không thể kiểm tra tiến trình xuất video.')
+        if (failCount >= 3) {
+          window.clearInterval(timer)
+          setJob((prev) =>
+            prev ? { ...prev, status: 'failed', stage_label: 'Mất kết nối kiểm tra tiến trình' } : prev,
+          )
+        }
       }
     }, 900)
-    return () => window.clearInterval(timer)
-  }, [job])
+
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [jobId, jobStatus])
 
   const handleUpload = async (kind: 'bg' | 'logo', file: File | undefined) => {
     if (!file) return
@@ -176,10 +200,16 @@ export function ExportVideoModal({
     }
   }
 
-  const isExporting = job?.status === 'queued' || job?.status === 'running'
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Xuất Video YouTube, Phụ đề & MP3"
+      onClick={(e) => {
+        if (!isExporting && e.target === e.currentTarget) onClose()
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+    >
       <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#121826]">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
@@ -237,7 +267,15 @@ export function ExportVideoModal({
                     }`}
                   >
                     <div className="font-semibold">{lbl}</div>
-                    <div className="font-mono text-[11px] opacity-70">{res}</div>
+                    <div
+                      className={`font-mono text-[11px] ${
+                        aspectRatio === val
+                          ? 'text-indigo-800/90 dark:text-indigo-200/85'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {res}
+                    </div>
                   </button>
                 ))}
               </div>

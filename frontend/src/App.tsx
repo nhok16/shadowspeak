@@ -146,8 +146,22 @@ export default function App() {
 
   const rateDebounceRef = useRef<number | null>(null)
   const chunkPauseDebounceRef = useRef<number | null>(null)
+  const optionsDebounceRef = useRef<number | null>(null)
   const synthAbortRef = useRef<AbortController | null>(null)
+  const wordDrillAbortRef = useRef<AbortController | null>(null)
   const toastTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (rateDebounceRef.current !== null) window.clearTimeout(rateDebounceRef.current)
+      if (chunkPauseDebounceRef.current !== null) window.clearTimeout(chunkPauseDebounceRef.current)
+      if (optionsDebounceRef.current !== null) window.clearTimeout(optionsDebounceRef.current)
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current)
+      synthAbortRef.current?.abort()
+      wordDrillAbortRef.current?.abort()
+      wordAudioRef.current?.pause()
+    }
+  }, [])
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg)
@@ -198,8 +212,8 @@ export default function App() {
           const list = await fetchVoices()
           setVoices(list)
           setServerWaking(false)
-          if (list.length > 0 && !list.some((v) => v.id === selectedVoice)) {
-            setSelectedVoice(list[0].id)
+          if (list.length > 0) {
+            setSelectedVoice((cur) => (list.some((v) => v.id === cur) ? cur : list[0].id))
           }
           return
         } catch (err) {
@@ -216,7 +230,7 @@ export default function App() {
       setServerWaking(false)
       setVoicesLoading(false)
     }
-  }, [selectedVoice])
+  }, [])
 
   const refreshProjects = useCallback(async () => {
     // Immediately hydrate from durable local storage so lessons never vanish on Render restarts
@@ -337,8 +351,10 @@ export default function App() {
           setErrorMsg('Đã xảy ra lỗi khi tạo giọng đọc. Vui lòng thử lại.')
         }
       } finally {
-        setIsSynthesizing(false)
-        setIsUpdatingAudio(false)
+        if (synthAbortRef.current === controller) {
+          setIsSynthesizing(false)
+          setIsUpdatingAudio(false)
+        }
       }
     },
     [
@@ -356,6 +372,11 @@ export default function App() {
     ],
   )
 
+  const isMainAudioPlaying = useCallback(() => {
+    const audio = audioSync.audioRef.current
+    return Boolean(audio && !audio.paused && !audio.ended)
+  }, [audioSync.audioRef])
+
   const handleRateChange = useCallback(
     (newRate: number) => {
       const clamped = Math.max(0.5, Math.min(1.5, Math.round(newRate * 20) / 20))
@@ -365,10 +386,10 @@ export default function App() {
       if (rateDebounceRef.current !== null) {
         window.clearTimeout(rateDebounceRef.current)
       }
-      const wordIdx = Math.max(0, audioSync.activeWordRef.current)
-      const wasPlaying = audioSync.isPlaying
 
       rateDebounceRef.current = window.setTimeout(() => {
+        const wordIdx = Math.max(0, audioSync.activeWordRef.current)
+        const wasPlaying = isMainAudioPlaying()
         void runSynthesize({
           rate: clamped,
           preserveWordIdx: wordIdx,
@@ -377,53 +398,53 @@ export default function App() {
         })
       }, 250)
     },
-    [result, audioSync, runSynthesize],
+    [result, audioSync.activeWordRef, isMainAudioPlaying, runSynthesize],
+  )
+
+  const scheduleOptionsResynth = useCallback(
+    (overrides: {
+      finalConsonantMode?: FinalConsonantMode
+      enhanceStress?: boolean
+      chunkMode?: boolean
+    }) => {
+      if (!result) return
+      if (optionsDebounceRef.current !== null) {
+        window.clearTimeout(optionsDebounceRef.current)
+      }
+      optionsDebounceRef.current = window.setTimeout(() => {
+        const wordIdx = Math.max(0, audioSync.activeWordRef.current)
+        const wasPlaying = isMainAudioPlaying()
+        void runSynthesize({
+          ...overrides,
+          preserveWordIdx: wordIdx,
+          resumePlay: wasPlaying,
+          isAudioUpdate: true,
+        })
+      }, 220)
+    },
+    [result, audioSync.activeWordRef, isMainAudioPlaying, runSynthesize],
   )
 
   const handleFinalConsonantModeChange = useCallback(
     (mode: FinalConsonantMode) => {
       setFinalConsonantMode(mode)
-      if (!result) return
-      const wordIdx = Math.max(0, audioSync.activeWordRef.current)
-      const wasPlaying = audioSync.isPlaying
-      void runSynthesize({
-        finalConsonantMode: mode,
-        preserveWordIdx: wordIdx,
-        resumePlay: wasPlaying,
-        isAudioUpdate: true,
-      })
+      scheduleOptionsResynth({ finalConsonantMode: mode })
     },
-    [result, audioSync, runSynthesize],
+    [scheduleOptionsResynth],
   )
 
   const handleToggleEnhanceStress = useCallback(() => {
     const next = !enhanceStress
     setEnhanceStress(next)
     if (next && !showSentenceStress) setShowSentenceStress(true)
-    if (!result) return
-    const wordIdx = Math.max(0, audioSync.activeWordRef.current)
-    const wasPlaying = audioSync.isPlaying
-    void runSynthesize({
-      enhanceStress: next,
-      preserveWordIdx: wordIdx,
-      resumePlay: wasPlaying,
-      isAudioUpdate: true,
-    })
-  }, [enhanceStress, showSentenceStress, result, audioSync, runSynthesize])
+    scheduleOptionsResynth({ enhanceStress: next })
+  }, [enhanceStress, showSentenceStress, scheduleOptionsResynth])
 
   const handleToggleChunkMode = useCallback(() => {
     const next = !chunkMode
     setChunkMode(next)
-    if (!result) return
-    const wordIdx = Math.max(0, audioSync.activeWordRef.current)
-    const wasPlaying = audioSync.isPlaying
-    void runSynthesize({
-      chunkMode: next,
-      preserveWordIdx: wordIdx,
-      resumePlay: wasPlaying,
-      isAudioUpdate: true,
-    })
-  }, [chunkMode, result, audioSync, runSynthesize])
+    scheduleOptionsResynth({ chunkMode: next })
+  }, [chunkMode, scheduleOptionsResynth])
 
   const handleChunkPauseMsChange = useCallback(
     (ms: number) => {
@@ -432,9 +453,9 @@ export default function App() {
       if (chunkPauseDebounceRef.current !== null) {
         window.clearTimeout(chunkPauseDebounceRef.current)
       }
-      const wordIdx = Math.max(0, audioSync.activeWordRef.current)
-      const wasPlaying = audioSync.isPlaying
       chunkPauseDebounceRef.current = window.setTimeout(() => {
+        const wordIdx = Math.max(0, audioSync.activeWordRef.current)
+        const wasPlaying = isMainAudioPlaying()
         void runSynthesize({
           chunkPauseMs: ms,
           preserveWordIdx: wordIdx,
@@ -443,7 +464,7 @@ export default function App() {
         })
       }, 300)
     },
-    [result, chunkMode, audioSync, runSynthesize],
+    [result, chunkMode, audioSync.activeWordRef, isMainAudioPlaying, runSynthesize],
   )
 
   const handleApplyChunksInstant = useCallback(
@@ -452,17 +473,20 @@ export default function App() {
       setChunkPauseMs(pauseMs)
       setChunkMode(true)
       setChunkEditorOpen(false)
+      let chunkCount = breaks.length
       setResult((prev) => {
         if (!prev) return prev
         const rebuilt = rebuildChunksFromBreaks(prev.words, breaks)
+        chunkCount = rebuilt.chunks.length
         return {
           ...prev,
           words: rebuilt.words,
           chunks: rebuilt.chunks,
+          chunk_mode: true,
           chunk_pause_ms: pauseMs,
         }
       })
-      showToast(`Đã cập nhật chia cụm (${breaks.length} cụm)!`)
+      showToast(`Đã cập nhật chia cụm (${chunkCount} cụm)!`)
     },
     [showToast],
   )
@@ -582,15 +606,21 @@ export default function App() {
       if (typeof s.lineHeight === 'number') setLineHeight(s.lineHeight)
 
       setProjectsOpen(false)
+      synthAbortRef.current?.abort()
+      audioSync.pause()
 
       // Check if cached audio file still exists on server (Render ephemeral /tmp may have reset)
       let audioStillExists = false
       if (proj.result?.audio_url) {
-        try {
-          const check = await fetch(apiUrl(proj.result.audio_url), { method: 'HEAD' })
-          audioStillExists = check.ok
-        } catch {
-          audioStillExists = false
+        if (result?.audio_url === proj.result.audio_url) {
+          audioStillExists = true
+        } else {
+          try {
+            const check = await fetch(apiUrl(proj.result.audio_url), { method: 'HEAD' })
+            audioStillExists = check.ok
+          } catch {
+            audioStillExists = false
+          }
         }
       }
 
@@ -652,7 +682,7 @@ export default function App() {
   }
 
   // --- Global Keyboard Shortcuts ---
-  const modalOpen = exportModalOpen || chunkEditorOpen || projectsOpen
+  const modalOpen = exportModalOpen || chunkEditorOpen || projectsOpen || shortcutsOpen
   useKeyboardShortcuts({
     enabled: !modalOpen,
     onTogglePlay: audioSync.togglePlay,
@@ -693,29 +723,43 @@ export default function App() {
   }, [showVietnamese, result, fetchTranslationsIfNeeded])
 
   // --- Single-word slow pronunciation drill ---
-  const playWordClip = useCallback((url: string) => {
-    if (!wordAudioRef.current) wordAudioRef.current = new Audio()
-    const audio = wordAudioRef.current
-    audio.pause()
-    audio.src = apiUrl(url)
-    void audio.play().catch(() => {})
-  }, [])
+  const playWordClip = useCallback(
+    (url: string) => {
+      audioSync.pause()
+      if (!wordAudioRef.current) wordAudioRef.current = new Audio()
+      const audio = wordAudioRef.current
+      audio.onended = null
+      audio.onerror = null
+      audio.pause()
+      audio.src = apiUrl(url)
+      void audio.play().catch(() => {})
+    },
+    [audioSync.pause],
+  )
 
   const handleDrillWord = useCallback(
     async (rawWord: string) => {
+      audioSync.pause()
       const clean = rawWord.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9']+$/g, '') || rawWord
+      wordDrillAbortRef.current?.abort()
+      const controller = new AbortController()
+      wordDrillAbortRef.current = controller
       setLoadingWord(clean)
       try {
-        const res = await synthesizeSingleWord(clean, selectedVoice)
+        const res = await synthesizeSingleWord(clean, selectedVoice, controller.signal)
+        if (wordDrillAbortRef.current !== controller) return
         setActiveWordDrill(res)
         playWordClip(res.audio_url)
       } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return
         setErrorMsg(err instanceof Error ? err.message : `Không thể phát âm riêng từ "${clean}".`)
       } finally {
-        setLoadingWord(null)
+        if (wordDrillAbortRef.current === controller) {
+          setLoadingWord(null)
+        }
       }
     },
-    [selectedVoice, playWordClip],
+    [selectedVoice, playWordClip, audioSync.pause],
   )
 
   const handleSpeakWordToken = useCallback(
@@ -756,8 +800,8 @@ export default function App() {
 
   const handlePlayReference = useCallback(() => {
     if (waitingChunk) audioSync.replayWaitingChunk()
-    else audioSync.replayCurrentSentence()
-  }, [waitingChunk, audioSync.replayWaitingChunk, audioSync.replayCurrentSentence])
+    else audioSync.playCurrentSentenceOnce()
+  }, [waitingChunk, audioSync.replayWaitingChunk, audioSync.playCurrentSentenceOnce])
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -840,6 +884,7 @@ export default function App() {
             isSynthesizing={isSynthesizing}
             onNormalize={handleNormalizeClick}
             onSynthesize={handleSynthesizeClick}
+            onPauseMainAudio={audioSync.pause}
           />
 
           <section className="flex min-w-0 flex-col gap-3">
@@ -945,6 +990,7 @@ export default function App() {
                     : result.sentences[audioSync.activeSentenceIndex]?.text ?? result.original_text
                 }
                 onPlayReference={handlePlayReference}
+                onPauseMainAudio={audioSync.pause}
               />
             )}
 
@@ -969,6 +1015,7 @@ export default function App() {
             chunks={result.chunks}
             audioUrl={result.audio_url ? apiUrl(result.audio_url) : null}
             chunkPauseMs={chunkPauseMs}
+            onPauseMainAudio={audioSync.pause}
             onClose={() => setChunkEditorOpen(false)}
             onApplyInstant={handleApplyChunksInstant}
             onApplyWithAudio={handleApplyCustomChunks}

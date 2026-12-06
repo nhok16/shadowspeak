@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Check, FolderOpen, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { useModalDismiss } from '../hooks/useModalDismiss'
 import type { SavedProjectSummary } from '../types'
 
 interface ProjectsSidebarProps {
@@ -30,6 +31,8 @@ export function ProjectsSidebar({
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingTitle, setEditingTitle] = useState('')
 
+  useModalDismiss(open && editingId === null, onClose)
+
   if (!open) return null
 
   const handleSave = async () => {
@@ -49,7 +52,15 @@ export function ProjectsSidebar({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Bài luyện đã lưu"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+      className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs"
+    >
       <div className="flex h-full w-full max-w-md flex-col border-l border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-[#121826]">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2">
@@ -59,7 +70,7 @@ export function ProjectsSidebar({
                 Bài luyện đã lưu ({projects.length})
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Lưu trong SQLite kèm âm thanh cache &amp; timestamps
+                Lưu bền vững trên trình duyệt &amp; đồng bộ máy chủ
               </p>
             </div>
           </div>

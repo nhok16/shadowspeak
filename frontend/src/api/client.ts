@@ -84,10 +84,11 @@ export function synthesizePassage(payload: SynthesizeRequest, signal?: AbortSign
   })
 }
 
-export function synthesizeSingleWord(word: string, voice: string) {
+export function synthesizeSingleWord(word: string, voice: string, signal?: AbortSignal) {
   return requestJson<SynthesizeWordResponse>('/api/synthesize-word', {
     method: 'POST',
     body: JSON.stringify({ word, voice }),
+    signal,
   })
 }
 
