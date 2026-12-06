@@ -57,7 +57,7 @@ export function BackgroundPicker({ value, onChange }: BackgroundPickerProps) {
         <div
           role="dialog"
           aria-label="Chọn hình nền dịu dàng"
-          className="absolute right-0 z-50 mt-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-2xl backdrop-blur-md dark:border-slate-700 dark:bg-[#121826]/95"
+          className="fixed inset-x-3 top-16 z-50 mx-auto max-w-xs rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-2xl backdrop-blur-md dark:border-slate-700 dark:bg-[#121826]/95 sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:mx-0 sm:mt-2 sm:w-72 sm:max-w-none"
         >
           <div className="mb-2.5 flex items-center justify-between">
             <span className="text-xs font-bold text-slate-900 dark:text-white">
